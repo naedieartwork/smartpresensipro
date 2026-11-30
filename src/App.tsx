@@ -105,6 +105,11 @@ export default function App() {
 
   const activeStaffRole: UserRole = (currentUser?.role || 'Super Admin') as UserRole;
 
+  // Bersihkan cache localStorage lama (leave requests / mock dummy) saat inisialisasi aplikasi
+  useEffect(() => {
+    supabaseService.purgeLegacyLeaveRequestCaches();
+  }, []);
+
   // Tahan Splash Screen selama 2000ms (2 detik) lalu berikan transisi fade-out sebelum di-unmount
   useEffect(() => {
     const fadeTimer = setTimeout(() => {

@@ -4,7 +4,16 @@ import { INITIAL_TEMPLATES } from '../data/initialData';
 import { DEFAULT_SCHEDULE_1A } from '../data/defaultSchedules';
 
 const TEMPLATES_STORAGE_KEY = 'school_presence_message_templates';
-const LEAVE_REQUESTS_STORAGE_KEY = 'smart_presensi_leave_requests_v1';
+const LEAVE_REQUESTS_STORAGE_KEY = 'smart_presensi_leave_requests_v2';
+const LEGACY_LEAVE_REQUESTS_STORAGE_KEYS = [
+  'smart_presensi_leave_requests_v1',
+  'leave_requests',
+  'mock_leave_requests',
+  'mock_permissions',
+  'smart_presensi_mock_leave_requests',
+  'school_presence_leave_requests',
+  'smart_presensi_izin_cache',
+];
 const ABSENCE_NOTES_STORAGE_KEY = 'smart_presensi_absence_notes_v1';
 export const ROMBEL_CACHE_STORAGE_KEY = 'smart_presensi_rombel_cache_v1';
 export const WALI_KELAS_MAP_STORAGE_KEY = 'smart_presensi_wali_kelas_map_v1';
@@ -68,6 +77,7 @@ class SupabaseService {
     this.client = createClient(supabaseUrl, supabaseKey);
 
     if (typeof window !== 'undefined') {
+      this.purgeLegacyLeaveRequestCaches();
       window.addEventListener('storage', (e) => {
         if (
           e.key === LEAVE_REQUESTS_STORAGE_KEY ||
@@ -3453,44 +3463,77 @@ class SupabaseService {
     }
   }
 
+  private isDummySeedLeaveRequest(item: any): boolean {
+    if (!item || typeof item !== 'object') return false;
+    const id = String(item.id || '').trim().toLowerCase();
+    if (id.startsWith('leave-seed-')) return true;
+
+    const studentId = String(item.student_id || '').trim().toLowerCase();
+    const uid = String(item.uid_kartu || '').trim().toUpperCase();
+    const name = String(item.student_name || '').trim().toLowerCase();
+    const kelas = String(item.student_kelas || '').trim().toLowerCase();
+
+    if (
+      (studentId === 'std-2' && uid === 'A1045F20' && name === 'aisyah putri rahmadani') ||
+      (studentId === 'std-1' && uid === 'E2000019' && name === 'muhammad rizky pratama') ||
+      (kelas === 'x rpl 1' &&
+        (name === 'aisyah putri rahmadani' || name === 'muhammad rizky pratama') &&
+        (studentId === 'std-1' || studentId === 'std-2'))
+    ) {
+      return true;
+    }
+
+    return false;
+  }
+
+  public purgeLegacyLeaveRequestCaches(): void {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    try {
+      for (const legacyKey of LEGACY_LEAVE_REQUESTS_STORAGE_KEYS) {
+        window.localStorage.removeItem(legacyKey);
+      }
+
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const key = window.localStorage.key(i);
+        if (!key || key === LEAVE_REQUESTS_STORAGE_KEY) continue;
+        if (/(leave_request|mock_permission|mock_leave|izin_dummy|izin_mock)/i.test(key)) {
+          keysToRemove.push(key);
+        }
+      }
+      for (const key of keysToRemove) {
+        window.localStorage.removeItem(key);
+      }
+
+      // Pastikan cache versi aktif bersih dari sisa item dummy seed
+      const rawCurrent = window.localStorage.getItem(LEAVE_REQUESTS_STORAGE_KEY);
+      if (rawCurrent) {
+        const parsed = JSON.parse(rawCurrent);
+        if (Array.isArray(parsed)) {
+          const cleaned = parsed.filter((item) => !this.isDummySeedLeaveRequest(item));
+          if (cleaned.length !== parsed.length) {
+            window.localStorage.setItem(LEAVE_REQUESTS_STORAGE_KEY, JSON.stringify(cleaned));
+          }
+        } else {
+          window.localStorage.removeItem(LEAVE_REQUESTS_STORAGE_KEY);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
   private getLocalLeaveRequests(): LeaveRequest[] {
     try {
       const raw = localStorage.getItem(LEAVE_REQUESTS_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return parsed;
-      } else {
-        // Initial sample pending requests for seamless demonstration of approval flow
-        const todayStr = new Date().toISOString().slice(0, 10);
-        const now = Date.now();
-        const initialSeeds: LeaveRequest[] = [
-          {
-            id: 'leave-seed-01',
-            student_id: 'std-2',
-            uid_kartu: 'A1045F20',
-            student_name: 'Aisyah Putri Rahmadani',
-            student_kelas: 'X RPL 1',
-            jenis: 'izin',
-            tanggal: todayStr,
-            alasan: 'Menghadiri acara pernikahan keluarga di luar kota bersama orang tua.',
-            status: 'pending',
-            created_at: new Date(now - 25 * 60 * 1000).toISOString(),
-          },
-          {
-            id: 'leave-seed-02',
-            student_id: 'std-1',
-            uid_kartu: 'E2000019',
-            student_name: 'Muhammad Rizky Pratama',
-            student_kelas: 'X RPL 1',
-            jenis: 'sakit',
-            tanggal: todayStr,
-            alasan: 'Demam tinggi dan sakit flu, sedang istirahat di rumah.',
-            status: 'pending',
-            created_at: new Date(now - 55 * 60 * 1000).toISOString(),
-          },
-        ];
-        this.setLocalLeaveRequests(initialSeeds);
-        return initialSeeds;
+        if (Array.isArray(parsed)) {
+          return parsed
+            .filter((item) => !this.isDummySeedLeaveRequest(item))
+            .map((item) => this.normalizeLeaveRequestRow(item))
+            .filter((item): item is LeaveRequest => item !== null);
+        }
       }
     } catch {
       // ignore
@@ -3687,53 +3730,27 @@ class SupabaseService {
   }
 
   public async getLeaveRequests(studentIdOrStudent?: string | any): Promise<LeaveRequest[]> {
-    // Jika tabel leave_requests tidak tersedia di sesi ini, hentikan query & kembalikan []
+    // Jika tabel leave_requests tidak tersedia di sesi ini, hentikan query & kembalikan [] tanpa fallback dummy
     if (this.leaveRequestsTableMissing) {
+      this.setLocalLeaveRequests([], false);
       return [];
     }
 
     const tableQueryResult = await this.queryLeaveRequestsTableOnce();
-    if (tableQueryResult.missing) {
+    if (tableQueryResult.missing || tableQueryResult.data === null) {
+      this.setLocalLeaveRequests([], false);
       return [];
     }
 
-    const localList = this.getLocalLeaveRequests();
-    const tableList: LeaveRequest[] = tableQueryResult.data || [];
-    let settingsCloudList: LeaveRequest[] = [];
+    // Data asli dari Supabase berhasil diambil (meski kosong []):
+    // Bersihkan sisa dummy seed jika ada dan langsung timpa localStorage dengan hasil Supabase
+    const cleanSupabaseList = tableQueryResult.data
+      .filter((item) => !this.isDummySeedLeaveRequest(item))
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
-    try {
-      const settingsRes = await this.client
-        .from('app_settings')
-        .select('time_config')
-        .eq('id', 1)
-        .maybeSingle();
+    this.setLocalLeaveRequests(cleanSupabaseList, false);
 
-      if (
-        !settingsRes.error &&
-        settingsRes.data?.time_config &&
-        typeof settingsRes.data.time_config === 'object'
-      ) {
-        const tc = settingsRes.data.time_config as any;
-        if (Array.isArray(tc.leaveRequests)) {
-          settingsCloudList = tc.leaveRequests
-            .map((r: any) => this.normalizeLeaveRequestRow(r))
-            .filter((r: LeaveRequest | null): r is LeaveRequest => r !== null);
-        }
-      }
-    } catch {
-      // Fallback to tableList & localList if offline
-    }
-
-    const mergedList = this.mergeLeaveRequestLists(
-      tableList,
-      settingsCloudList,
-      localList
-    );
-
-    // Simpan ke localStorage tanpa memicu infinite loop (hanya emit jika ada perubahan)
-    this.setLocalLeaveRequests(mergedList, false);
-
-    if (!studentIdOrStudent) return mergedList;
+    if (!studentIdOrStudent) return cleanSupabaseList;
 
     const identifiers: string[] = [];
     if (typeof studentIdOrStudent === 'string') {
@@ -3747,7 +3764,7 @@ class SupabaseService {
       if (studentIdOrStudent.nama) identifiers.push(String(studentIdOrStudent.nama).toLowerCase().trim());
     }
 
-    return mergedList.filter((item) => {
+    return cleanSupabaseList.filter((item) => {
       const itemStudentId = String(item.student_id || '').toLowerCase().trim();
       const itemUid = String(item.uid_kartu || '').toLowerCase().trim();
       const itemName = String(item.student_name || '').toLowerCase().trim();

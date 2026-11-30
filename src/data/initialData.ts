@@ -1,6 +1,8 @@
-import { Student, MessageTemplate, AttendanceLog, WaQueueItem, StatusCategory, Rombel, AppUser } from '../types';
+import { Student, MessageTemplate, AttendanceLog, WaQueueItem, StatusCategory, Rombel, AppUser, LeaveRequest } from '../types';
 
 export const INITIAL_ROMBEL: Rombel[] = [];
+
+export const INITIAL_LEAVE_REQUESTS: LeaveRequest[] = [];
 
 export const INITIAL_USERS: AppUser[] = [
   { id: 'usr-master', username: 'naedie', password: 'password123', nama_lengkap: 'Naedie (Master Owner)', role: 'Super Admin', status: 'Aktif', is_master: true, created_at: new Date(Date.now() - 86400000 * 30).toISOString() },
@@ -9,96 +11,7 @@ export const INITIAL_USERS: AppUser[] = [
   { id: 'usr-3', username: 'wali_kelas', password: 'password123', nama_lengkap: 'Hesti Supriyani, S.Pd.I', nip: '19880412 201503 2 004', role: 'Wali Kelas', status: 'Aktif', is_master: false, assignedClass: '1A', created_at: new Date(Date.now() - 86400000 * 10).toISOString() },
 ];
 
-export const INITIAL_STUDENTS: Student[] = [
-  {
-    id: 'std-1',
-    uid_kartu: 'E2000019',
-    rfid_uid: 'E2000019',
-    nama: 'Muhammad Rizky Pratama',
-    no_wa_wali: '6281234567890',
-    class_id: 'rmb-1',
-    kelas: 'X RPL 1',
-    nis: '20241001',
-    created_at: new Date(Date.now() - 86400000 * 10).toISOString(),
-  },
-  {
-    id: 'std-2',
-    uid_kartu: 'A1045F20',
-    rfid_uid: 'A1045F20',
-    nama: 'Aisyah Putri Rahmadani',
-    no_wa_wali: '6281398765432',
-    class_id: 'rmb-1',
-    kelas: 'X RPL 1',
-    nis: '20241002',
-    created_at: new Date(Date.now() - 86400000 * 9).toISOString(),
-  },
-  {
-    id: 'std-3',
-    uid_kartu: 'B3092C11',
-    rfid_uid: 'B3092C11',
-    nama: 'Dimas Bagus Wicaksono',
-    no_wa_wali: '6285712345678',
-    class_id: 'rmb-2',
-    kelas: 'X RPL 2',
-    nis: '20241003',
-    created_at: new Date(Date.now() - 86400000 * 8).toISOString(),
-  },
-  {
-    id: 'std-4',
-    uid_kartu: 'C4081D33',
-    rfid_uid: 'C4081D33',
-    nama: 'Nabila Zahra Kirana',
-    no_wa_wali: '6287890123456',
-    class_id: 'rmb-3',
-    kelas: 'XI TKJ 1',
-    nis: '20231015',
-    created_at: new Date(Date.now() - 86400000 * 7).toISOString(),
-  },
-  {
-    id: 'std-5',
-    uid_kartu: 'D5073E44',
-    rfid_uid: 'D5073E44',
-    nama: 'Fajar Nugraha Saputra',
-    no_wa_wali: '6282133445566',
-    class_id: 'rmb-4',
-    kelas: 'XI TKJ 2',
-    nis: '20231022',
-    created_at: new Date(Date.now() - 86400000 * 6).toISOString(),
-  },
-  {
-    id: 'std-6',
-    uid_kartu: 'F6064A55',
-    rfid_uid: 'F6064A55',
-    nama: 'Siti Nurhaliza Azzahra',
-    no_wa_wali: '6289655443322',
-    class_id: 'rmb-5',
-    kelas: 'XII SIJA 1',
-    nis: '20221008',
-    created_at: new Date(Date.now() - 86400000 * 5).toISOString(),
-  },
-  {
-    id: 'std-7',
-    uid_kartu: '77F1290C',
-    rfid_uid: '77F1290C',
-    nama: 'Bima Satria Wijaya',
-    no_wa_wali: '6281223344551',
-    class_id: 'rmb-6',
-    kelas: 'XII SIJA 2',
-    nis: '20221033',
-    created_at: new Date(Date.now() - 86400000 * 4).toISOString(),
-  },
-  {
-    id: 'std-8',
-    uid_kartu: '90DA561B',
-    rfid_uid: '90DA561B',
-    nama: 'Tiara Amanda Kusuma',
-    no_wa_wali: '6285211998877',
-    class_id: 'rmb-2',
-    kelas: 'X RPL 2',
-    nis: '20241018',
-    created_at: new Date(Date.now() - 86400000 * 3).toISOString(),
-  },
-];
+export const INITIAL_STUDENTS: Student[] = [];
 
 // 20 Baris Data: 5 Kategori Status x 4 Variasi Teks Berbeda memuat [NAMA] dan [WAKTU]
 export const INITIAL_TEMPLATES: MessageTemplate[] = [
@@ -233,67 +146,6 @@ export const INITIAL_TEMPLATES: MessageTemplate[] = [
   },
 ];
 
-export const INITIAL_ATTENDANCE: AttendanceLog[] = [
-  {
-    id: 'att-1',
-    uid_kartu: 'E2000019',
-    rfid_uid: 'E2000019',
-    student_name: 'Muhammad Rizky Pratama',
-    waktu: new Date(Date.now() - 3600000 * 2).toISOString(),
-    status_kehadiran: 'hadir_tepat',
-    metode: 'Hybrid',
-  },
-  {
-    id: 'att-2',
-    uid_kartu: 'A1045F20',
-    rfid_uid: 'A1045F20',
-    student_name: 'Aisyah Putri Rahmadani',
-    waktu: new Date(Date.now() - 3600000 * 1.5).toISOString(),
-    status_kehadiran: 'hadir_tepat',
-    metode: 'QR',
-  },
-  {
-    id: 'att-3',
-    uid_kartu: 'B3092C11',
-    rfid_uid: 'B3092C11',
-    student_name: 'Dimas Bagus Wicaksono',
-    waktu: new Date(Date.now() - 3600000 * 1).toISOString(),
-    status_kehadiran: 'hadir_telat',
-    metode: 'RFID',
-  },
-];
+export const INITIAL_ATTENDANCE: AttendanceLog[] = [];
 
-export const INITIAL_QUEUE: WaQueueItem[] = [
-  {
-    id: 'wq-1',
-    no_wa_tujuan: '6281234567890',
-    isi_pesan: `Assalamu'alaikum Wr. Wb. Yth. Bapak/Ibu Wali dari *Muhammad Rizky Pratama*. Diberitahukan bahwa ananda telah tiba dan melakukan presensi kehadiran tepat waktu di sekolah pada pukul *06:45* WIB. Semoga proses belajar ananda hari ini lancar dan menyenangkan. Terima kasih atas kerja samanya.`,
-    status: 'sent',
-    created_at: new Date(Date.now() - 3600000 * 2).toISOString(),
-    sent_at: new Date(Date.now() - 3600000 * 2 + 15000).toISOString(),
-    student_name: 'Muhammad Rizky Pratama',
-    status_category: 'hadir_tepat',
-    variation_chosen: 1,
-  },
-  {
-    id: 'wq-2',
-    no_wa_tujuan: '6281398765432',
-    isi_pesan: `Selamat pagi Bapak/Ibu Wali Murid. Kami mengonfirmasi ananda *Aisyah Putri Rahmadani* telah hadir di sekolah dengan status HADIR TEPAT WAKTU pada jam *06:52* WIB. Terima kasih atas kedisiplinan ananda dalam mematuhi jadwal sekolah.`,
-    status: 'sent',
-    created_at: new Date(Date.now() - 3600000 * 1.5).toISOString(),
-    sent_at: new Date(Date.now() - 3600000 * 1.5 + 15000).toISOString(),
-    student_name: 'Aisyah Putri Rahmadani',
-    status_category: 'hadir_tepat',
-    variation_chosen: 2,
-  },
-  {
-    id: 'wq-3',
-    no_wa_tujuan: '6285712345678',
-    isi_pesan: `Pemberitahuan Presensi: Yth. Orang tua dari ananda *Dimas Bagus Wicaksono*, ananda tercatat tiba di sekolah pada pukul *07:20* WIB dan tercatat TERLAMBAT. Mohon dapat memberikan pendampingan agar ananda dapat berangkat lebih awal esok hari.`,
-    status: 'pending',
-    created_at: new Date(Date.now() - 60000 * 2).toISOString(),
-    student_name: 'Dimas Bagus Wicaksono',
-    status_category: 'hadir_telat',
-    variation_chosen: 1,
-  },
-];
+export const INITIAL_QUEUE: WaQueueItem[] = [];
