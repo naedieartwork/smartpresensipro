@@ -150,6 +150,7 @@ export const MemberManager: React.FC<MemberManagerProps> = ({
   const [formStdNisn, setFormStdNisn] = useState('');
   const [formStdWa, setFormStdWa] = useState('');
   const [formStdKelas, setFormStdKelas] = useState(''); // Stores rombel id (UUID)
+  const [formStdKelasError, setFormStdKelasError] = useState('');
   const [formStdAvatar, setFormStdAvatar] = useState<string>('');
 
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
@@ -160,6 +161,7 @@ export const MemberManager: React.FC<MemberManagerProps> = ({
   const [editStdNisn, setEditStdNisn] = useState('');
   const [editStdWa, setEditStdWa] = useState('');
   const [editStdKelas, setEditStdKelas] = useState(''); // Stores rombel id (UUID)
+  const [editStdKelasError, setEditStdKelasError] = useState('');
   const [editStdAvatar, setEditStdAvatar] = useState<string>('');
   const [isCompressingStdAvatar, setIsCompressingStdAvatar] = useState<boolean>(false);
 
@@ -242,6 +244,8 @@ export const MemberManager: React.FC<MemberManagerProps> = ({
   const editUidInputRef = useRef<HTMLInputElement>(null);
   const addNamaInputRef = useRef<HTMLInputElement>(null);
   const editNamaInputRef = useRef<HTMLInputElement>(null);
+  const addKelasSelectRef = useRef<HTMLSelectElement>(null);
+  const editKelasSelectRef = useRef<HTMLSelectElement>(null);
   const usbRfidBufferRef = useRef<{ buffer: string; lastKeyTime: number }>({ buffer: '', lastKeyTime: 0 });
 
   // Intercept Enter key from USB RFID Reader on UID input so it does not prematurely submit the form
@@ -884,16 +888,37 @@ export const MemberManager: React.FC<MemberManagerProps> = ({
   const handleAddStudentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formStdNama.trim() || !formStdRfid.trim() || !formStdWa.trim()) {
-      alert('Nama Siswa, UID RFID, dan Nomor WA Wali wajib diisi!');
+      sound.playAlert();
+      showToast('Nama Siswa, UID RFID, dan Nomor WA Wali wajib diisi!', 'error');
       return;
     }
+
+    if (!formStdKelas.trim()) {
+      setFormStdKelasError('Silakan pilih Kelas (Rombel) siswa terlebih dahulu.');
+      sound.playAlert();
+      showToast('Silakan pilih Kelas (Rombel) siswa terlebih dahulu.', 'error');
+      addKelasSelectRef.current?.focus();
+      return;
+    }
+
+    // Resolve rombel_id and kelas name from rombelList using UUID
+    const matchedRombel = rombelList.find((r) => r.id === formStdKelas);
+    if (!matchedRombel) {
+      setFormStdKelasError('Silakan pilih Kelas (Rombel) siswa yang valid terlebih dahulu.');
+      sound.playAlert();
+      showToast('Silakan pilih Kelas (Rombel) siswa terlebih dahulu.', 'error');
+      addKelasSelectRef.current?.focus();
+      return;
+    }
+    setFormStdKelasError('');
 
     const cleanRfid = formStdRfid.trim().toUpperCase();
     const existing = students.find(
       (s) => (s.uid_kartu || s.rfid_uid || '').toUpperCase() === cleanRfid
     );
     if (existing) {
-      alert(`UID Kartu [${cleanRfid}] sudah digunakan oleh: ${existing.nama}!`);
+      sound.playAlert();
+      showToast(`UID Kartu [${cleanRfid}] sudah digunakan oleh: ${existing.nama}!`, 'error');
       return;
     }
 
@@ -901,10 +926,8 @@ export const MemberManager: React.FC<MemberManagerProps> = ({
     if (cleanWa.startsWith('0')) cleanWa = '62' + cleanWa.slice(1);
     else if (!cleanWa.startsWith('62')) cleanWa = '62' + cleanWa;
 
-    // Resolve rombel_id and kelas name from rombelList using UUID
-    const matchedRombel = rombelList.find((r) => r.id === formStdKelas);
-    const resolvedRombelId = matchedRombel ? matchedRombel.id : undefined;
-    const resolvedClassName = matchedRombel ? matchedRombel.nama_kelas : (rombelList.length > 0 ? rombelList[0].nama_kelas : 'Umum');
+    const resolvedRombelId = matchedRombel.id;
+    const resolvedClassName = matchedRombel.nama_kelas;
 
     try {
       const createdStudent = await supabaseService.addStudent({
@@ -934,10 +957,12 @@ export const MemberManager: React.FC<MemberManagerProps> = ({
       setFormStdNisn('');
       setFormStdWa('');
       setFormStdKelas('');
+      setFormStdKelasError('');
       setFormStdAvatar('');
       loadAllData();
     } catch (err: any) {
-      alert('Gagal menambahkan siswa: ' + (err.message || 'Unknown error'));
+      sound.playAlert();
+      showToast('Gagal menambahkan siswa: ' + (err.message || 'Unknown error'), 'error');
     }
   };
 
@@ -950,24 +975,49 @@ export const MemberManager: React.FC<MemberManagerProps> = ({
     setEditStdNisn(s.nisn || '');
     setEditStdWa(s.no_wa_wali);
     setEditStdAvatar(s.avatar_url || '');
+    setEditStdKelasError('');
     // Find rombel id by rombel_id, class_id, or matching class name
+    const normalizedStudentClass = (s.kelas || '').trim().toLowerCase();
     const foundRombel = rombelList.find(
-      (r) => r.id === s.rombel_id || r.id === s.class_id || r.nama_kelas === s.kelas
+      (r) =>
+        r.id === s.rombel_id ||
+        r.id === s.class_id ||
+        r.nama_kelas === s.kelas ||
+        (normalizedStudentClass !== '' && r.nama_kelas.trim().toLowerCase() === normalizedStudentClass)
     );
-    setEditStdKelas(foundRombel ? foundRombel.id : (rombelList.length > 0 ? rombelList[0].id : ''));
+    setEditStdKelas(foundRombel ? foundRombel.id : '');
   };
 
   const handleEditStudentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingStudent) return;
     if (!editStdNama.trim() || !editStdWa.trim()) {
-      alert('Nama Siswa dan Nomor WA Wali tidak boleh kosong!');
+      sound.playAlert();
+      showToast('Nama Siswa dan Nomor WA Wali tidak boleh kosong!', 'error');
+      return;
+    }
+    if (!isWaliKelas && !editStdKelas.trim()) {
+      setEditStdKelasError('Silakan pilih Kelas (Rombel) siswa terlebih dahulu.');
+      sound.playAlert();
+      showToast('Silakan pilih Kelas (Rombel) siswa terlebih dahulu.', 'error');
+      editKelasSelectRef.current?.focus();
       return;
     }
     if (!isWaliKelas && !editStdRfid.trim()) {
-      alert('UID Kartu tidak boleh kosong!');
+      sound.playAlert();
+      showToast('UID Kartu tidak boleh kosong!', 'error');
       return;
     }
+
+    const matchedRombel = rombelList.find((r) => r.id === editStdKelas);
+    if (!isWaliKelas && !matchedRombel) {
+      setEditStdKelasError('Silakan pilih Kelas (Rombel) siswa yang valid terlebih dahulu.');
+      sound.playAlert();
+      showToast('Silakan pilih Kelas (Rombel) siswa terlebih dahulu.', 'error');
+      editKelasSelectRef.current?.focus();
+      return;
+    }
+    setEditStdKelasError('');
 
     const cleanRfid = (editStdRfid.trim() || editingStudent.uid_kartu || editingStudent.rfid_uid || '').toUpperCase();
     if (cleanRfid) {
@@ -978,7 +1028,8 @@ export const MemberManager: React.FC<MemberManagerProps> = ({
             (s.rfid_uid && s.rfid_uid.toUpperCase() === cleanRfid))
       );
       if (duplicate) {
-        alert(`UID Kartu [${cleanRfid}] sudah digunakan oleh ${duplicate.nama}!`);
+        sound.playAlert();
+        showToast(`UID Kartu [${cleanRfid}] sudah digunakan oleh ${duplicate.nama}!`, 'error');
         return;
       }
     }
@@ -987,12 +1038,9 @@ export const MemberManager: React.FC<MemberManagerProps> = ({
     if (cleanWa.startsWith('0')) cleanWa = '62' + cleanWa.slice(1);
     else if (!cleanWa.startsWith('62')) cleanWa = '62' + cleanWa;
 
-    const matchedRombel = rombelList.find((r) => r.id === editStdKelas);
     const resolvedRombelId = isWaliKelas
       ? editingStudent.rombel_id || matchedRombel?.id
-      : matchedRombel
-      ? matchedRombel.id
-      : editingStudent.rombel_id;
+      : matchedRombel?.id;
     const resolvedClassName = isWaliKelas
       ? editingStudent.kelas || matchedRombel?.nama_kelas || waliAssignedClass || '1A'
       : matchedRombel
@@ -1954,20 +2002,23 @@ export const MemberManager: React.FC<MemberManagerProps> = ({
   return (
     <div className="space-y-6">
       {/* Toast Notification */}
-      {toastMessage && (
-        <div
-          className={`fixed top-20 right-6 z-50 max-w-md p-4 rounded-2xl text-white shadow-xl backdrop-blur-xl flex items-center gap-2 text-xs font-semibold ${
-            toastType === 'error' ? 'bg-rose-600' : 'bg-cyan-500'
-          }`}
-        >
-          {toastType === 'error' ? (
-            <AlertTriangle className="w-4 h-4 text-white shrink-0" />
-          ) : (
-            <Check className="w-4 h-4 text-white shrink-0" />
-          )}
-          <span>{toastMessage}</span>
-        </div>
-      )}
+      {toastMessage &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className={`fixed top-20 right-6 z-[10050] max-w-md p-4 rounded-2xl text-white shadow-xl backdrop-blur-xl flex items-center gap-2 text-xs font-semibold ${
+              toastType === 'error' ? 'bg-rose-600' : 'bg-cyan-500'
+            }`}
+          >
+            {toastType === 'error' ? (
+              <AlertTriangle className="w-4 h-4 text-white shrink-0" />
+            ) : (
+              <Check className="w-4 h-4 text-white shrink-0" />
+            )}
+            <span>{toastMessage}</span>
+          </div>,
+          document.body
+        )}
 
       {/* Main Header Card */}
       <div className="ios-glass-card rounded-2xl p-5 border border-gray-200">
@@ -2074,7 +2125,8 @@ export const MemberManager: React.FC<MemberManagerProps> = ({
 
                     <button
                       onClick={() => {
-                        setFormStdKelas(rombelList.length > 0 ? rombelList[0].id : '');
+                        setFormStdKelas('');
+                        setFormStdKelasError('');
                         setFormStdAvatar('');
                         setIsAddStudentOpen(true);
                       }}
@@ -3569,11 +3621,19 @@ export const MemberManager: React.FC<MemberManagerProps> = ({
                     </div>
 
                     <div className="md:col-span-1">
-                      <label className="text-gray-700 block mb-1 font-semibold">Kelas (Rombel)</label>
+                      <label className="text-gray-700 block mb-1 font-semibold">Kelas (Rombel) *</label>
                       <select
+                        ref={addKelasSelectRef}
                         value={formStdKelas}
-                        onChange={(e) => setFormStdKelas(e.target.value)}
-                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs text-gray-900 focus:outline-none focus:border-blue-600 shadow-sm"
+                        onChange={(e) => {
+                          setFormStdKelas(e.target.value);
+                          if (e.target.value) setFormStdKelasError('');
+                        }}
+                        className={`w-full bg-gray-50 border rounded-xl px-3.5 py-2.5 text-xs text-gray-900 focus:outline-none shadow-sm ${
+                          formStdKelasError
+                            ? 'border-rose-400 focus:border-rose-500 ring-2 ring-rose-500/15'
+                            : 'border-gray-200 focus:border-blue-600'
+                        }`}
                       >
                         <option value="">-- Pilih Kelas --</option>
                         {rombelList.map((r) => (
@@ -3582,6 +3642,11 @@ export const MemberManager: React.FC<MemberManagerProps> = ({
                           </option>
                         ))}
                       </select>
+                      {formStdKelasError && (
+                        <p className="mt-1 text-[11px] font-medium text-rose-600">
+                          {formStdKelasError}
+                        </p>
+                      )}
                     </div>
 
                     <div className="md:col-span-2">
@@ -3780,7 +3845,7 @@ export const MemberManager: React.FC<MemberManagerProps> = ({
 
                     <div className="md:col-span-1">
                       <div className="flex items-center justify-between gap-2 mb-1">
-                        <label className="text-gray-700 font-semibold">Kelas / Rombel</label>
+                        <label className="text-gray-700 font-semibold">Kelas (Rombel) *</label>
                         {isWaliKelas && (
                           <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 truncate">
                             <Lock className="w-3 h-3 shrink-0" />
@@ -3789,12 +3854,18 @@ export const MemberManager: React.FC<MemberManagerProps> = ({
                         )}
                       </div>
                       <select
+                        ref={editKelasSelectRef}
                         value={editStdKelas}
                         disabled={isWaliKelas}
-                        onChange={(e) => setEditStdKelas(e.target.value)}
+                        onChange={(e) => {
+                          setEditStdKelas(e.target.value);
+                          if (e.target.value) setEditStdKelasError('');
+                        }}
                         className={`w-full border rounded-xl px-3.5 py-2.5 text-xs shadow-sm ${
                           isWaliKelas
                             ? 'bg-emerald-50/70 border-emerald-200 text-emerald-800 font-bold cursor-not-allowed'
+                            : editStdKelasError
+                            ? 'bg-gray-50 border-rose-400 text-gray-900 focus:outline-none focus:border-rose-500 ring-2 ring-rose-500/15'
                             : 'bg-gray-50 border-gray-200 text-gray-900 focus:outline-none focus:border-blue-600'
                         }`}
                       >
@@ -3805,6 +3876,11 @@ export const MemberManager: React.FC<MemberManagerProps> = ({
                           </option>
                         ))}
                       </select>
+                      {!isWaliKelas && editStdKelasError && (
+                        <p className="mt-1 text-[11px] font-medium text-rose-600">
+                          {editStdKelasError}
+                        </p>
+                      )}
                     </div>
 
                     {!isWaliKelas && (
