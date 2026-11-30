@@ -3477,7 +3477,7 @@ export const MemberManager: React.FC<MemberManagerProps> = ({
         typeof document !== 'undefined' &&
         createPortal(
           <div className="fixed inset-0 z-[9999] flex items-center md:items-start justify-center p-4 md:pt-24 md:pb-8 bg-slate-900/60 backdrop-blur-sm overflow-y-auto">
-            <div className="relative w-full max-w-lg max-h-[85vh] md:max-h-[calc(100vh-8rem)] flex flex-col bg-white rounded-3xl border border-gray-200 shadow-2xl overflow-hidden">
+            <div className="relative w-full max-w-2xl max-h-[85vh] md:max-h-[calc(100vh-8rem)] flex flex-col bg-white rounded-3xl border border-gray-200 shadow-2xl overflow-hidden">
               {/* Header Modal */}
               <div className="shrink-0 flex items-center justify-between px-6 py-4 border-b border-gray-100 bg-white">
                 <h3 className="text-sm sm:text-base font-bold text-gray-900">Tambah Siswa Baru</h3>
@@ -3492,7 +3492,7 @@ export const MemberManager: React.FC<MemberManagerProps> = ({
 
               <form onSubmit={handleAddStudentSubmit} className="flex-1 min-h-0 flex flex-col text-xs">
                 {/* Body Formulir */}
-                <div className="flex-1 overflow-y-auto p-6 space-y-3.5">
+                <div className="flex-1 overflow-y-auto p-6 space-y-4">
                   {/* Unggah Foto Profil (Avatar) Siswa dengan Auto-Compress */}
                   <div className="flex flex-col items-center justify-center pb-1">
                     <label className="relative group cursor-pointer flex flex-col items-center">
@@ -3540,112 +3540,115 @@ export const MemberManager: React.FC<MemberManagerProps> = ({
                     )}
                   </div>
 
-                  <div>
-                    <label className="text-gray-700 block mb-1 font-semibold">Nama Lengkap Siswa *</label>
-                    <input
-                      ref={addNamaInputRef}
-                      type="text"
-                      value={formStdNama}
-                      onChange={(e) => setFormStdNama(e.target.value)}
-                      placeholder="Contoh: Muhammad Rizky Pratama"
-                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs text-gray-900 focus:outline-none focus:border-blue-600 shadow-sm"
-                      required
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-gray-700 block mb-1 font-semibold">Jenis Kelamin</label>
-                    <select
-                      value={formStdGender}
-                      onChange={(e) => setFormStdGender(e.target.value as Gender)}
-                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs text-gray-900 focus:outline-none focus:border-blue-600 shadow-sm"
-                    >
-                      <option value="">-- Pilih Jenis Kelamin --</option>
-                      <option value="Laki-laki">Laki-laki</option>
-                      <option value="Perempuan">Perempuan</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-gray-700 font-semibold">UID Kartu RFID *</label>
-                      <span className="text-[10px] font-medium text-emerald-600 flex items-center gap-1">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                        Auto-Detect USB RFID / Kamera
-                      </span>
-                    </div>
-                    <div className="relative flex items-center">
+                  {/* Grid Formulir: 1 Kolom Mobile, 2 Kolom Desktop */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="md:col-span-2">
+                      <label className="text-gray-700 block mb-1 font-semibold">Nama Lengkap Siswa *</label>
                       <input
-                        ref={addUidInputRef}
+                        ref={addNamaInputRef}
                         type="text"
-                        autoFocus
-                        value={formStdRfid}
-                        onChange={(e) => setFormStdRfid(e.target.value.toUpperCase())}
-                        onKeyDown={(e) => handleUidInputKeyDown(e, 'add')}
-                        placeholder="Contoh: E2000019 (atau Tap kartu fisik pada alat USB RFID)..."
-                        className="w-full bg-gray-50 border border-gray-200 rounded-xl pl-3.5 pr-22 py-2.5 text-xs font-mono text-gray-900 uppercase placeholder:normal-case placeholder:font-sans placeholder:text-gray-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 shadow-sm"
+                        value={formStdNama}
+                        onChange={(e) => setFormStdNama(e.target.value)}
+                        placeholder="Contoh: Muhammad Rizky Pratama"
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs text-gray-900 focus:outline-none focus:border-blue-600 shadow-sm"
                         required
                       />
-                      <button
-                        type="button"
-                        onClick={() => setUidScannerTarget('add')}
-                        title="Scan QR Code / Barcode Kartu Siswa dengan Kamera"
-                        className="absolute right-1.5 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 active:scale-95 text-blue-600 border border-blue-200 text-[11px] font-bold flex items-center gap-1.5 transition shadow-xs"
-                      >
-                        <Camera className="w-3.5 h-3.5 shrink-0" />
-                        <span>Scan</span>
-                      </button>
                     </div>
-                  </div>
 
-                  <div>
-                    <label className="text-gray-700 block mb-1 font-semibold">Nomor NISN Resmi</label>
-                    <input
-                      type="text"
-                      value={formStdNisn}
-                      onChange={(e) => setFormStdNisn(e.target.value)}
-                      placeholder="Contoh: 0081234567"
-                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs font-mono text-gray-900 focus:outline-none focus:border-blue-600 shadow-sm"
-                    />
-                  </div>
+                    <div className="md:col-span-1">
+                      <label className="text-gray-700 block mb-1 font-semibold">Jenis Kelamin</label>
+                      <select
+                        value={formStdGender}
+                        onChange={(e) => setFormStdGender(e.target.value as Gender)}
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs text-gray-900 focus:outline-none focus:border-blue-600 shadow-sm"
+                      >
+                        <option value="">-- Pilih Jenis Kelamin --</option>
+                        <option value="Laki-laki">Laki-laki</option>
+                        <option value="Perempuan">Perempuan</option>
+                      </select>
+                    </div>
 
-                  <div>
-                    <label className="text-gray-700 block mb-1 font-semibold">Nama Orang Tua / Wali</label>
-                    <input
-                      type="text"
-                      value={formStdNamaWali}
-                      onChange={(e) => setFormStdNamaWali(e.target.value)}
-                      placeholder="Contoh: Bpk. H. Sudirman"
-                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs text-gray-900 focus:outline-none focus:border-blue-600 shadow-sm"
-                    />
-                  </div>
+                    <div className="md:col-span-1">
+                      <label className="text-gray-700 block mb-1 font-semibold">Kelas (Rombel)</label>
+                      <select
+                        value={formStdKelas}
+                        onChange={(e) => setFormStdKelas(e.target.value)}
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs text-gray-900 focus:outline-none focus:border-blue-600 shadow-sm"
+                      >
+                        <option value="">-- Pilih Kelas --</option>
+                        {rombelList.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.nama_kelas}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-                  <div>
-                    <label className="text-gray-700 block mb-1 font-semibold">No. WA Wali Murid *</label>
-                    <input
-                      type="text"
-                      value={formStdWa}
-                      onChange={(e) => setFormStdWa(e.target.value)}
-                      placeholder="Contoh: 08123456789"
-                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs font-mono text-gray-900 focus:outline-none focus:border-blue-600 shadow-sm"
-                      required
-                    />
-                  </div>
+                    <div className="md:col-span-2">
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-gray-700 font-semibold">UID Kartu RFID *</label>
+                        <span className="text-[10px] font-medium text-emerald-600 flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                          Auto-Detect USB RFID / Kamera
+                        </span>
+                      </div>
+                      <div className="relative flex items-center">
+                        <input
+                          ref={addUidInputRef}
+                          type="text"
+                          autoFocus
+                          value={formStdRfid}
+                          onChange={(e) => setFormStdRfid(e.target.value.toUpperCase())}
+                          onKeyDown={(e) => handleUidInputKeyDown(e, 'add')}
+                          placeholder="Contoh: E2000019 (atau Tap kartu fisik pada alat USB RFID)..."
+                          className="w-full bg-gray-50 border border-gray-200 rounded-xl pl-3.5 pr-22 py-2.5 text-xs font-mono text-gray-900 uppercase placeholder:normal-case placeholder:font-sans placeholder:text-gray-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 shadow-sm"
+                          required
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setUidScannerTarget('add')}
+                          title="Scan QR Code / Barcode Kartu Siswa dengan Kamera"
+                          className="absolute right-1.5 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 active:scale-95 text-blue-600 border border-blue-200 text-[11px] font-bold flex items-center gap-1.5 transition shadow-xs"
+                        >
+                          <Camera className="w-3.5 h-3.5 shrink-0" />
+                          <span>Scan</span>
+                        </button>
+                      </div>
+                    </div>
 
-                  <div>
-                    <label className="text-gray-700 block mb-1 font-semibold">Kelas (Rombel)</label>
-                    <select
-                      value={formStdKelas}
-                      onChange={(e) => setFormStdKelas(e.target.value)}
-                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs text-gray-900 focus:outline-none focus:border-blue-600 shadow-sm"
-                    >
-                      <option value="">-- Pilih Kelas --</option>
-                      {rombelList.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.nama_kelas}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="md:col-span-1">
+                      <label className="text-gray-700 block mb-1 font-semibold">Nomor NISN Resmi</label>
+                      <input
+                        type="text"
+                        value={formStdNisn}
+                        onChange={(e) => setFormStdNisn(e.target.value)}
+                        placeholder="Contoh: 0081234567"
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs font-mono text-gray-900 focus:outline-none focus:border-blue-600 shadow-sm"
+                      />
+                    </div>
+
+                    <div className="md:col-span-1">
+                      <label className="text-gray-700 block mb-1 font-semibold">No. WA Wali Murid *</label>
+                      <input
+                        type="text"
+                        value={formStdWa}
+                        onChange={(e) => setFormStdWa(e.target.value)}
+                        placeholder="Contoh: 08123456789"
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs font-mono text-gray-900 focus:outline-none focus:border-blue-600 shadow-sm"
+                        required
+                      />
+                    </div>
+
+                    <div className="md:col-span-2">
+                      <label className="text-gray-700 block mb-1 font-semibold">Nama Orang Tua / Wali</label>
+                      <input
+                        type="text"
+                        value={formStdNamaWali}
+                        onChange={(e) => setFormStdNamaWali(e.target.value)}
+                        placeholder="Contoh: Bpk. H. Sudirman"
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs text-gray-900 focus:outline-none focus:border-blue-600 shadow-sm"
+                      />
+                    </div>
                   </div>
                 </div>
 
@@ -3676,7 +3679,7 @@ export const MemberManager: React.FC<MemberManagerProps> = ({
         typeof document !== 'undefined' &&
         createPortal(
           <div className="fixed inset-0 z-[9999] flex items-center md:items-start justify-center p-4 md:pt-24 md:pb-8 bg-slate-900/60 backdrop-blur-sm overflow-y-auto">
-            <div className="relative w-full max-w-lg max-h-[85vh] md:max-h-[calc(100vh-8rem)] flex flex-col bg-white rounded-3xl border border-gray-200 shadow-2xl overflow-hidden">
+            <div className="relative w-full max-w-2xl max-h-[85vh] md:max-h-[calc(100vh-8rem)] flex flex-col bg-white rounded-3xl border border-gray-200 shadow-2xl overflow-hidden">
               {/* Header Modal */}
               <div className="shrink-0 flex items-center justify-between gap-2 px-6 py-4 border-b border-gray-100 bg-white">
                 <div>
@@ -3700,7 +3703,7 @@ export const MemberManager: React.FC<MemberManagerProps> = ({
 
               <form onSubmit={handleEditStudentSubmit} className="flex-1 min-h-0 flex flex-col text-xs">
                 {/* Body Formulir */}
-                <div className="flex-1 overflow-y-auto p-6 space-y-3.5">
+                <div className="flex-1 overflow-y-auto p-6 space-y-4">
                   {/* Unggah Foto Profil (Avatar) Siswa dengan Auto-Compress */}
                   <div className="flex flex-col items-center justify-center pb-1">
                     <label className="relative group cursor-pointer flex flex-col items-center">
@@ -3748,129 +3751,132 @@ export const MemberManager: React.FC<MemberManagerProps> = ({
                     )}
                   </div>
 
-                  <div>
-                    <label className="text-gray-700 block mb-1 font-semibold">Nama Lengkap Siswa *</label>
-                    <input
-                      ref={editNamaInputRef}
-                      type="text"
-                      value={editStdNama}
-                      onChange={(e) => setEditStdNama(e.target.value)}
-                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs text-gray-900 focus:outline-none focus:border-blue-600 shadow-sm"
-                      required
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-gray-700 block mb-1 font-semibold">Jenis Kelamin</label>
-                    <select
-                      value={editStdGender}
-                      onChange={(e) => setEditStdGender(e.target.value as Gender)}
-                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs text-gray-900 focus:outline-none focus:border-blue-600 shadow-sm"
-                    >
-                      <option value="">-- Pilih Jenis Kelamin --</option>
-                      <option value="Laki-laki">Laki-laki</option>
-                      <option value="Perempuan">Perempuan</option>
-                    </select>
-                  </div>
-
-                  {!isWaliKelas && (
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-gray-700 font-semibold">UID Kartu RFID *</label>
-                        <span className="text-[10px] font-medium text-emerald-600 flex items-center gap-1">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                          Auto-Detect USB RFID / Kamera
-                        </span>
-                      </div>
-                      <div className="relative flex items-center">
-                        <input
-                          ref={editUidInputRef}
-                          type="text"
-                          autoFocus
-                          value={editStdRfid}
-                          onChange={(e) => setEditStdRfid(e.target.value.toUpperCase())}
-                          onKeyDown={(e) => handleUidInputKeyDown(e, 'edit')}
-                          placeholder="Contoh: E2000019 (atau Tap kartu fisik pada alat USB RFID)..."
-                          className="w-full bg-gray-50 border border-gray-200 rounded-xl pl-3.5 pr-22 py-2.5 text-xs font-mono text-gray-900 uppercase placeholder:normal-case placeholder:font-sans placeholder:text-gray-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 shadow-sm"
-                          required
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setUidScannerTarget('edit')}
-                          title="Scan QR Code / Barcode Kartu Siswa dengan Kamera"
-                          className="absolute right-1.5 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 active:scale-95 text-blue-600 border border-blue-200 text-[11px] font-bold flex items-center gap-1.5 transition shadow-xs"
-                        >
-                          <Camera className="w-3.5 h-3.5 shrink-0" />
-                          <span>Scan</span>
-                        </button>
-                      </div>
+                  {/* Grid Formulir: 1 Kolom Mobile, 2 Kolom Desktop */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="md:col-span-2">
+                      <label className="text-gray-700 block mb-1 font-semibold">Nama Lengkap Siswa *</label>
+                      <input
+                        ref={editNamaInputRef}
+                        type="text"
+                        value={editStdNama}
+                        onChange={(e) => setEditStdNama(e.target.value)}
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs text-gray-900 focus:outline-none focus:border-blue-600 shadow-sm"
+                        required
+                      />
                     </div>
-                  )}
 
-                  <div>
-                    <label className="text-gray-700 block mb-1 font-semibold">Nomor NISN Resmi</label>
-                    <input
-                      type="text"
-                      value={editStdNisn}
-                      onChange={(e) => setEditStdNisn(e.target.value)}
-                      placeholder="Contoh: 0081234567"
-                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs font-mono text-gray-900 focus:outline-none focus:border-blue-600 shadow-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-gray-700 block mb-1 font-semibold">Nama Orang Tua / Wali</label>
-                    <input
-                      type="text"
-                      value={editStdNamaWali}
-                      onChange={(e) => setEditStdNamaWali(e.target.value)}
-                      placeholder="Contoh: Bpk. H. Sudirman / Ibu Siti"
-                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs text-gray-900 focus:outline-none focus:border-blue-600 shadow-sm"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-gray-700 block mb-1 font-semibold">No. WA Orang Tua / Wali Murid *</label>
-                    <input
-                      type="text"
-                      value={editStdWa}
-                      onChange={(e) => setEditStdWa(e.target.value)}
-                      placeholder="Contoh: 08123456789"
-                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs font-mono text-gray-900 focus:outline-none focus:border-blue-600 shadow-sm"
-                      required
-                    />
-                    <p className="text-[10px] text-gray-500 mt-1">
-                      Nomor WhatsApp ini langsung digunakan untuk pengiriman notifikasi presensi &amp; pengumuman ke orang tua siswa.
-                    </p>
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-gray-700 font-semibold">Kelas / Rombel</label>
-                      {isWaliKelas && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700">
-                          <Lock className="w-3 h-3" />
-                          <span>Terkunci sesuai Kelas Binaan</span>
-                        </span>
-                      )}
+                    <div className="md:col-span-1">
+                      <label className="text-gray-700 block mb-1 font-semibold">Jenis Kelamin</label>
+                      <select
+                        value={editStdGender}
+                        onChange={(e) => setEditStdGender(e.target.value as Gender)}
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs text-gray-900 focus:outline-none focus:border-blue-600 shadow-sm"
+                      >
+                        <option value="">-- Pilih Jenis Kelamin --</option>
+                        <option value="Laki-laki">Laki-laki</option>
+                        <option value="Perempuan">Perempuan</option>
+                      </select>
                     </div>
-                    <select
-                      value={editStdKelas}
-                      disabled={isWaliKelas}
-                      onChange={(e) => setEditStdKelas(e.target.value)}
-                      className={`w-full border rounded-xl px-3.5 py-2.5 text-xs shadow-sm ${
-                        isWaliKelas
-                          ? 'bg-emerald-50/70 border-emerald-200 text-emerald-800 font-bold cursor-not-allowed'
-                          : 'bg-gray-50 border-gray-200 text-gray-900 focus:outline-none focus:border-blue-600'
-                      }`}
-                    >
-                      <option value="">-- Pilih Kelas --</option>
-                      {rombelList.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.nama_kelas}
-                        </option>
-                      ))}
-                    </select>
+
+                    <div className="md:col-span-1">
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label className="text-gray-700 font-semibold">Kelas / Rombel</label>
+                        {isWaliKelas && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 truncate">
+                            <Lock className="w-3 h-3 shrink-0" />
+                            <span>Terkunci</span>
+                          </span>
+                        )}
+                      </div>
+                      <select
+                        value={editStdKelas}
+                        disabled={isWaliKelas}
+                        onChange={(e) => setEditStdKelas(e.target.value)}
+                        className={`w-full border rounded-xl px-3.5 py-2.5 text-xs shadow-sm ${
+                          isWaliKelas
+                            ? 'bg-emerald-50/70 border-emerald-200 text-emerald-800 font-bold cursor-not-allowed'
+                            : 'bg-gray-50 border-gray-200 text-gray-900 focus:outline-none focus:border-blue-600'
+                        }`}
+                      >
+                        <option value="">-- Pilih Kelas --</option>
+                        {rombelList.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.nama_kelas}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {!isWaliKelas && (
+                      <div className="md:col-span-2">
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-gray-700 font-semibold">UID Kartu RFID *</label>
+                          <span className="text-[10px] font-medium text-emerald-600 flex items-center gap-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                            Auto-Detect USB RFID / Kamera
+                          </span>
+                        </div>
+                        <div className="relative flex items-center">
+                          <input
+                            ref={editUidInputRef}
+                            type="text"
+                            autoFocus
+                            value={editStdRfid}
+                            onChange={(e) => setEditStdRfid(e.target.value.toUpperCase())}
+                            onKeyDown={(e) => handleUidInputKeyDown(e, 'edit')}
+                            placeholder="Contoh: E2000019 (atau Tap kartu fisik pada alat USB RFID)..."
+                            className="w-full bg-gray-50 border border-gray-200 rounded-xl pl-3.5 pr-22 py-2.5 text-xs font-mono text-gray-900 uppercase placeholder:normal-case placeholder:font-sans placeholder:text-gray-400 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 shadow-sm"
+                            required
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setUidScannerTarget('edit')}
+                            title="Scan QR Code / Barcode Kartu Siswa dengan Kamera"
+                            className="absolute right-1.5 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 active:scale-95 text-blue-600 border border-blue-200 text-[11px] font-bold flex items-center gap-1.5 transition shadow-xs"
+                          >
+                            <Camera className="w-3.5 h-3.5 shrink-0" />
+                            <span>Scan</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="md:col-span-1">
+                      <label className="text-gray-700 block mb-1 font-semibold">Nomor NISN Resmi</label>
+                      <input
+                        type="text"
+                        value={editStdNisn}
+                        onChange={(e) => setEditStdNisn(e.target.value)}
+                        placeholder="Contoh: 0081234567"
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs font-mono text-gray-900 focus:outline-none focus:border-blue-600 shadow-sm"
+                      />
+                    </div>
+
+                    <div className="md:col-span-1">
+                      <label className="text-gray-700 block mb-1 font-semibold">No. WA Orang Tua / Wali Murid *</label>
+                      <input
+                        type="text"
+                        value={editStdWa}
+                        onChange={(e) => setEditStdWa(e.target.value)}
+                        placeholder="Contoh: 08123456789"
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs font-mono text-gray-900 focus:outline-none focus:border-blue-600 shadow-sm"
+                        required
+                      />
+                      <p className="text-[10px] text-gray-500 mt-1 leading-relaxed">
+                        Digunakan untuk pengiriman notifikasi presensi &amp; pengumuman ke orang tua siswa.
+                      </p>
+                    </div>
+
+                    <div className="md:col-span-2">
+                      <label className="text-gray-700 block mb-1 font-semibold">Nama Orang Tua / Wali</label>
+                      <input
+                        type="text"
+                        value={editStdNamaWali}
+                        onChange={(e) => setEditStdNamaWali(e.target.value)}
+                        placeholder="Contoh: Bpk. H. Sudirman / Ibu Siti"
+                        className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs text-gray-900 focus:outline-none focus:border-blue-600 shadow-sm"
+                      />
+                    </div>
                   </div>
                 </div>
 
