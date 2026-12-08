@@ -181,12 +181,16 @@ export interface WaAntiSpamSettings {
   enableTwoWayPrompt: boolean;
 }
 
-export type WorkerDelayMode = 'idle' | 'jitter' | 'cooldown';
+export type WorkerDelayMode = 'idle' | 'typing' | 'jitter' | 'cooldown';
 
 export interface WorkerState {
   isRunning: boolean;
   isPaused: boolean;
+  isAutoPaused: boolean;
+  autoPauseReason: string | null;
+  consecutiveFailures: number;
   currentProcessingId: string | null;
+  currentTypingTarget: string | null;
   countdownSeconds: number;
   currentDelayTotalSeconds: number;
   delayMode: WorkerDelayMode;

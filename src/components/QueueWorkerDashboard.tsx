@@ -16,6 +16,8 @@ import {
   ShieldCheck,
   Coffee,
   MessageCircleHeart,
+  ShieldAlert,
+  Keyboard,
 } from 'lucide-react';
 import { WaQueueItem, WorkerState, Student, Rombel, WaAntiSpamSettings } from '../types';
 import { queueWorker, WorkerLogEntry } from '../services/queueWorker';
@@ -70,7 +72,7 @@ export const QueueWorkerDashboard: React.FC = () => {
     const unsubWorker = queueWorker.subscribe((state, logList) => {
       setWorkerState(state);
       setLogs(logList);
-      const nextSig = `${state.currentProcessingId || ''}|${state.totalSent}|${state.totalFailed}|${state.delayMode}|${state.isPaused}`;
+      const nextSig = `${state.currentProcessingId || ''}|${state.totalSent}|${state.totalFailed}|${state.delayMode}|${state.isPaused}|${state.isAutoPaused}|${state.consecutiveFailures}`;
       if (nextSig !== lastSig) {
         lastSig = nextSig;
         void refreshQueue();
@@ -260,9 +262,15 @@ export const QueueWorkerDashboard: React.FC = () => {
   const countdown = workerState.countdownSeconds;
   const delayMode = workerState.delayMode || 'idle';
   const isCooldown = delayMode === 'cooldown';
+  const isTyping = delayMode === 'typing';
   const totalDelayDuration = Math.max(
     1,
-    workerState.currentDelayTotalSeconds || (isCooldown ? waAntiSpam.cooldownMaxSeconds : waAntiSpam.jitterMaxSeconds)
+    workerState.currentDelayTotalSeconds ||
+      (isCooldown
+        ? waAntiSpam.cooldownMaxSeconds
+        : isTyping
+        ? 4
+        : waAntiSpam.jitterMaxSeconds)
   );
   const countdownPct =
     countdown > 0
@@ -279,6 +287,49 @@ export const QueueWorkerDashboard: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {/* Circuit Breaker / Auto-Pause Darurat Banner */}
+      {workerState.isAutoPaused && workerState.isPaused && (
+        <div
+          role="alert"
+          className="bg-rose-50 border-2 border-rose-300 shadow-sm rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div className="flex items-start gap-3.5 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-rose-100 border border-rose-200 flex items-center justify-center shrink-0 text-rose-600">
+              <ShieldAlert className="w-5 h-5" />
+            </div>
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center flex-wrap gap-2">
+                <h3 className="text-sm font-bold text-rose-900">
+                  Auto-Pause Darurat Aktif (Circuit Breaker)
+                </h3>
+                <span className="px-2 py-0.5 rounded-md bg-rose-200/80 text-rose-900 text-[10px] font-mono font-bold uppercase">
+                  {workerState.consecutiveFailures}x Error Beruntun
+                </span>
+              </div>
+              <p className="text-xs text-rose-800 leading-relaxed">
+                Pengiriman antrean WhatsApp dihentikan sementara karena terjadi{' '}
+                <strong>3 kegagalan berturut-turut</strong> pada koneksi/gateway. Periksa koneksi
+                internet, token Sidobe, atau status perangkat WhatsApp Anda sebelum melanjutkan.
+              </p>
+              {workerState.autoPauseReason && (
+                <p className="text-[11px] font-mono text-rose-700 bg-white/80 border border-rose-200 rounded-lg px-2.5 py-1.5 break-all">
+                  Penyebab terakhir: {workerState.autoPauseReason}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => queueWorker.resume()}
+            className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-bold shadow-sm transition active:scale-95 flex items-center justify-center gap-2 shrink-0 whitespace-nowrap"
+          >
+            <Play className="w-4 h-4 fill-current shrink-0" />
+            <span>Lanjutkan Antrean</span>
+          </button>
+        </div>
+      )}
+
       {/* Top Banner: Anti-Spam Worker Controller & Circular Timer */}
       <div className="bg-white border border-gray-200 shadow-sm rounded-2xl p-5 relative overflow-hidden">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
@@ -292,51 +343,73 @@ export const QueueWorkerDashboard: React.FC = () => {
               </div>
               <span
                 className={`text-[10px] font-mono uppercase px-2.5 py-0.5 rounded-full font-bold border whitespace-nowrap shrink-0 ${
-                  workerState.isPaused
+                  workerState.isAutoPaused
+                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                    : workerState.isPaused
                     ? 'bg-amber-50 text-amber-700 border-amber-200'
                     : isCooldown
                     ? 'bg-violet-50 text-violet-700 border-violet-200'
+                    : isTyping
+                    ? 'bg-sky-50 text-sky-700 border-sky-200'
                     : 'bg-emerald-50 text-emerald-700 border-emerald-200'
                 }`}
               >
-                {workerState.isPaused
+                {workerState.isAutoPaused
+                  ? 'Auto-Pause Darurat'
+                  : workerState.isPaused
                   ? 'Worker Dijeda'
                   : isCooldown
                   ? 'Batch Cooldown'
+                  : isTyping
+                  ? 'Simulasi Mengetik'
                   : 'Worker Berjalan'}
               </span>
             </div>
 
             <p className="text-xs text-gray-600 leading-relaxed">
-              Proteksi Anti-Spam Meta aktif: jeda acak{' '}
+              Proteksi Anti-Spam Lanjutan aktif: validasi nomor WA, simulasi mengetik{' '}
+              <strong className="text-slate-900">2–4 detik</strong>, jeda acak{' '}
               <strong className="text-slate-900">
                 {waAntiSpam.jitterMinSeconds}–{waAntiSpam.jitterMaxSeconds} detik
-              </strong>{' '}
-              antar pesan dan istirahat otomatis{' '}
+              </strong>
+              , istirahat{' '}
               <strong className="text-slate-900">
                 {Math.round(waAntiSpam.cooldownMinSeconds / 60)}–{Math.round(waAntiSpam.cooldownMaxSeconds / 60)} menit
               </strong>{' '}
-              setiap{' '}
+              per{' '}
               <strong className="text-slate-900">
                 {waAntiSpam.cooldownBatchMin}–{waAntiSpam.cooldownBatchMax} pesan
-              </strong>{' '}
-              terkirim.
+              </strong>
+              , dan auto-pause jika 3x gagal beruntun.
             </p>
 
-            {/* Strip Info Estimasi Gelombang & Toggle Interaksi Dua Arah */}
-            <div className="flex flex-wrap items-center gap-2 pt-0.5">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-700">
+            {/* Strip Info Estimasi Gelombang, Circuit Breaker & Toggle Interaksi Dua Arah */}
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center pt-0.5">
+              <span className="flex sm:inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 sm:py-1 rounded-lg bg-slate-50 border border-slate-200 text-[10.5px] sm:text-[11px] font-semibold text-slate-700 min-w-0">
                 <ShieldCheck className="w-3.5 h-3.5 text-cyan-600 shrink-0" />
-                <span>
+                <span className="truncate">
                   Gelombang: <strong className="font-mono">{workerState.batchProcessedCount}</strong> /{' '}
                   <strong className="font-mono">{workerState.nextCooldownTarget}</strong> pesan
                 </span>
               </span>
 
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-700">
+              <span className="flex sm:inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 sm:py-1 rounded-lg bg-slate-50 border border-slate-200 text-[10.5px] sm:text-[11px] font-semibold text-slate-700 min-w-0">
                 <Coffee className="w-3.5 h-3.5 text-violet-600 shrink-0" />
-                <span>
-                  Cooldown Selesai: <strong className="font-mono">{workerState.cooldownCount}x</strong>
+                <span className="truncate">
+                  Cooldown: <strong className="font-mono">{workerState.cooldownCount}x</strong>
+                </span>
+              </span>
+
+              <span
+                className={`flex sm:inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 sm:py-1 rounded-lg border text-[10.5px] sm:text-[11px] font-semibold min-w-0 ${
+                  workerState.consecutiveFailures > 0
+                    ? 'bg-rose-50 border-rose-200 text-rose-700'
+                    : 'bg-slate-50 border-slate-200 text-slate-700'
+                }`}
+              >
+                <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  Error Beruntun: <strong className="font-mono">{workerState.consecutiveFailures}/3</strong>
                 </span>
               </span>
 
@@ -345,14 +418,14 @@ export const QueueWorkerDashboard: React.FC = () => {
                 disabled={isUpdatingTwoWay}
                 onClick={handleToggleTwoWayPrompt}
                 title="Aktifkan/nonaktifkan ajakan ringan simpan nomor atau balas singkat pada pesan presensi"
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition active:scale-95 ${
+                className={`flex sm:inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 sm:py-1 rounded-lg border text-[10.5px] sm:text-[11px] font-semibold transition active:scale-95 min-w-0 w-full sm:w-auto text-left ${
                   waAntiSpam.enableTwoWayPrompt
                     ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
                     : 'bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100'
                 }`}
               >
                 <MessageCircleHeart className="w-3.5 h-3.5 shrink-0" />
-                <span>
+                <span className="truncate">
                   Ajakan 2-Arah: {waAntiSpam.enableTwoWayPrompt ? 'Aktif' : 'Nonaktif'}
                 </span>
               </button>
@@ -404,11 +477,13 @@ export const QueueWorkerDashboard: React.FC = () => {
             </div>
           </div>
 
-          {/* Dynamic Anti-Spam Jitter / Batch Cooldown Timer Ring */}
+          {/* Dynamic Anti-Spam Typing / Jitter / Batch Cooldown Timer Ring */}
           <div
             className={`flex items-center gap-4 p-4 rounded-2xl border shrink-0 shadow-sm ${
               isCooldown
                 ? 'bg-violet-50/70 border-violet-200'
+                : isTyping
+                ? 'bg-sky-50/70 border-sky-200'
                 : 'bg-gray-50 border-gray-200'
             }`}
           >
@@ -430,7 +505,11 @@ export const QueueWorkerDashboard: React.FC = () => {
                   stroke="currentColor"
                   strokeWidth="5"
                   className={`transition-all duration-1000 ease-linear ${
-                    isCooldown ? 'text-violet-600' : 'text-cyan-500'
+                    isCooldown
+                      ? 'text-violet-600'
+                      : isTyping
+                      ? 'text-sky-500'
+                      : 'text-cyan-500'
                   }`}
                   strokeDasharray={2 * Math.PI * 32}
                   strokeDashoffset={
@@ -446,35 +525,56 @@ export const QueueWorkerDashboard: React.FC = () => {
                 </span>
                 <span
                   className={`text-[9px] uppercase font-bold ${
-                    isCooldown ? 'text-violet-700' : 'text-cyan-600'
+                    isCooldown
+                      ? 'text-violet-700'
+                      : isTyping
+                      ? 'text-sky-600'
+                      : 'text-cyan-600'
                   }`}
                 >
-                  {countdown > 0 ? (isCooldown ? 'Istirahat' : 'Detik') : 'Ready'}
+                  {countdown > 0 ? (isCooldown ? 'Istirahat' : isTyping ? 'Mengetik' : 'Detik') : 'Ready'}
                 </span>
               </div>
             </div>
 
-            <div className="space-y-1 min-w-[165px]">
-              <div className="text-xs font-bold text-gray-900">
-                {isCooldown ? 'Batch Cooldown Aktif' : 'Random Jitter Anti-Spam'}
+            <div className="space-y-1 min-w-[175px]">
+              <div className="text-xs font-bold text-gray-900 flex items-center gap-1.5">
+                {isTyping && <Keyboard className="w-3.5 h-3.5 text-sky-600 shrink-0" />}
+                <span>
+                  {isCooldown
+                    ? 'Batch Cooldown Aktif'
+                    : isTyping
+                    ? 'Simulasi Mengetik...'
+                    : 'Random Jitter Anti-Spam'}
+                </span>
               </div>
-              <div className="text-[11px] text-gray-600">
+              <div className="text-[11px] text-gray-600 truncate max-w-[190px]">
                 {countdown > 0
                   ? isCooldown
                     ? 'Istirahat antar gelombang...'
+                    : isTyping
+                    ? `Mengetik ke ${workerState.currentTypingTarget || 'tujuan'}...`
                     : 'Menunggu jeda acak...'
+                  : workerState.isAutoPaused
+                  ? 'Terhenti (3x error beruntun)'
                   : pendingCount > 0
                   ? 'Menyiapkan paket pesan...'
                   : 'Antrean sedang bersih'}
               </div>
               <div
                 className={`text-[10px] font-mono font-semibold ${
-                  isCooldown ? 'text-violet-700' : 'text-cyan-600'
+                  isCooldown
+                    ? 'text-violet-700'
+                    : isTyping
+                    ? 'text-sky-600'
+                    : 'text-cyan-600'
                 }`}
               >
                 {countdown > 0
                   ? isCooldown
                     ? `Cooldown: ${totalDelayDuration}d (2–3m)`
+                    : isTyping
+                    ? `Typing: ${totalDelayDuration}d (2–4d)`
                     : `Jeda Acak: ${totalDelayDuration}d (15–35d)`
                   : `Estimasi Jeda: ${waAntiSpam.jitterMinSeconds}–${waAntiSpam.jitterMaxSeconds}d`}
               </div>
@@ -484,11 +584,27 @@ export const QueueWorkerDashboard: React.FC = () => {
 
         {/* Live Progress Bar */}
         <div className="mt-4 pt-3 border-t border-gray-200 flex items-center gap-3">
-          <Activity className={`w-4 h-4 shrink-0 ${isCooldown ? 'text-violet-600' : 'text-cyan-600'}`} />
+          <Activity
+            className={`w-4 h-4 shrink-0 ${
+              isCooldown
+                ? 'text-violet-600'
+                : isTyping
+                ? 'text-sky-600'
+                : workerState.isAutoPaused
+                ? 'text-rose-600'
+                : 'text-cyan-600'
+            }`}
+          />
           <div className="flex-1 bg-gray-100 rounded-full h-2 overflow-hidden border border-gray-200">
             <div
               className={`h-full transition-all duration-500 ${
-                isCooldown ? 'bg-violet-500' : 'bg-cyan-500'
+                isCooldown
+                  ? 'bg-violet-500'
+                  : isTyping
+                  ? 'bg-sky-500'
+                  : workerState.isAutoPaused
+                  ? 'bg-rose-500'
+                  : 'bg-cyan-500'
               }`}
               style={{ width: `${countdown > 0 ? countdownPct : 100}%` }}
             ></div>
@@ -497,7 +613,11 @@ export const QueueWorkerDashboard: React.FC = () => {
             {countdown > 0
               ? isCooldown
                 ? `Cooldown ${formatCountdownClock(countdown)}`
+                : isTyping
+                ? `Mengetik ${countdown}s / ${totalDelayDuration}s`
                 : `Jeda ${countdown}s / ${totalDelayDuration}s`
+              : workerState.isAutoPaused
+              ? 'Auto-Pause (3/3 Error)'
               : 'Siap Kirim'}
           </span>
         </div>

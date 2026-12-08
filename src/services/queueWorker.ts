@@ -26,6 +26,8 @@ function formatDurationHuman(totalSeconds: number): string {
   return `${mins} menit ${secs} detik`;
 }
 
+const MAX_CONSECUTIVE_FAILURES = 3;
+
 class QueueWorkerService {
   private state: WorkerState;
   private logs: WorkerLogEntry[] = [];
@@ -46,7 +48,11 @@ class QueueWorkerService {
     this.state = {
       isRunning: true,
       isPaused: false,
+      isAutoPaused: false,
+      autoPauseReason: null,
+      consecutiveFailures: 0,
       currentProcessingId: null,
+      currentTypingTarget: null,
       countdownSeconds: 0,
       currentDelayTotalSeconds: 0,
       delayMode: 'idle',
@@ -61,7 +67,7 @@ class QueueWorkerService {
 
     this.addLog(
       'info',
-      `Sistem Antrean Anti-Spam diinisialisasi (Random Jitter ${antiSpam.jitterMinSeconds}–${antiSpam.jitterMaxSeconds}d, Batch Cooldown 2–3m / ${initialTarget} pesan).`
+      `Sistem Antrean Anti-Spam diinisialisasi (Validasi Nomor WA, Typing 2–4d, Random Jitter ${antiSpam.jitterMinSeconds}–${antiSpam.jitterMaxSeconds}d, Batch Cooldown 2–3m / ${initialTarget} pesan, Circuit Breaker ${MAX_CONSECUTIVE_FAILURES}x error).`
     );
     this.start();
   }
@@ -123,6 +129,8 @@ class QueueWorkerService {
     if (!this.state.isRunning) {
       this.state.isRunning = true;
       this.state.isPaused = false;
+      this.state.isAutoPaused = false;
+      this.state.autoPauseReason = null;
       this.addLog('info', 'Worker diaktifkan.');
     }
     this.scheduleNextStep(500);
@@ -130,6 +138,8 @@ class QueueWorkerService {
 
   public pause() {
     this.state.isPaused = true;
+    this.state.isAutoPaused = false;
+    this.state.autoPauseReason = null;
     this.isResumingDelay = false;
     this.clearTimers();
     this.addLog('warning', 'Worker dijeda (Paused) oleh administrator.');
@@ -140,18 +150,34 @@ class QueueWorkerService {
     if (!this.state.isPaused && this.state.isRunning) {
       return;
     }
+    const wasAutoPaused = this.state.isAutoPaused;
     this.state.isPaused = false;
+    this.state.isAutoPaused = false;
+    this.state.autoPauseReason = null;
+    this.state.consecutiveFailures = 0;
     this.state.isRunning = true;
-    this.addLog('info', 'Worker dilanjutkan (Resumed).');
+
+    this.addLog(
+      'info',
+      wasAutoPaused
+        ? 'Antrean dilanjutkan kembali oleh administrator (penghitung error beruntun direset).'
+        : 'Worker dilanjutkan (Resumed).'
+    );
 
     if (
       this.state.countdownSeconds > 0 &&
       this.state.delayMode !== 'idle' &&
+      this.state.delayMode !== 'typing' &&
       !this.isProcessingStep &&
       !this.isResumingDelay
     ) {
       void this.resumeRemainingCountdown();
     } else {
+      this.state.delayMode = 'idle';
+      this.state.countdownSeconds = 0;
+      this.state.currentDelayTotalSeconds = 0;
+      this.state.currentTypingTarget = null;
+      this.notify();
       this.scheduleNextStep(200);
     }
   }
@@ -164,9 +190,26 @@ class QueueWorkerService {
     }
   }
 
+  private triggerAutoPause(lastErrorReason: string) {
+    this.state.isPaused = true;
+    this.state.isAutoPaused = true;
+    this.state.autoPauseReason = lastErrorReason;
+    this.state.delayMode = 'idle';
+    this.state.countdownSeconds = 0;
+    this.state.currentDelayTotalSeconds = 0;
+    this.state.currentTypingTarget = null;
+    this.isResumingDelay = false;
+    this.clearTimers();
+    this.addLog(
+      'error',
+      `[Circuit Breaker] Auto-Pause aktif setelah ${this.state.consecutiveFailures}x gagal beruntun (${lastErrorReason}). Klik "Lanjutkan Antrean" setelah koneksi/gateway normal.`
+    );
+    this.notify();
+  }
+
   private async resumeRemainingCountdown() {
     const mode = this.state.delayMode;
-    if (mode === 'idle') {
+    if (mode === 'idle' || mode === 'typing') {
       this.scheduleNextStep(150);
       return;
     }
@@ -210,12 +253,14 @@ class QueueWorkerService {
   }
 
   /**
-   * Logika Utama Worker Anti-Spam:
+   * Logika Utama Worker Anti-Spam Lanjutan:
    * 1. Ambil 1 baris antrean status 'pending' tertua dari Supabase
    * 2. Ubah status menjadi 'processing' agar tidak diambil ulang
-   * 3. Kirim pesan via Sidobe WA Gateway
-   * 4. Ubah status menjadi 'sent' atau 'failed' (pesan gagal tetap aman di DB untuk retry)
-   * 5. Terapkan Random Jitter (15–35 detik) atau Batch Cooldown (2–3 menit setiap 20–25 pesan terkirim)
+   * 3. Cek validitas nomor WhatsApp sebelum mengirim (jika tidak terdaftar -> langsung tandai 'failed' & lanjut antrean berikutnya)
+   * 4. Jalankan simulasi mengetik (typing indicator) acak 2–4 detik (dengan fallback aman)
+   * 5. Kirim pesan via Sidobe WA Gateway
+   * 6. Update status 'sent' / 'failed', pantau Circuit Breaker (3x error beruntun -> Auto-Pause)
+   * 7. Terapkan Random Jitter (15–35 detik) atau Batch Cooldown (2–3 menit setiap 20–25 pesan terkirim)
    */
   private async processNextItem() {
     if (!this.state.isRunning || this.state.isPaused || this.isProcessingStep || this.isResumingDelay) {
@@ -228,8 +273,8 @@ class QueueWorkerService {
       const pendingItem: WaQueueItem | null = await supabaseService.getNextPendingQueueItem();
 
       if (!pendingItem) {
-        // Antrean sedang kosong, jadwalkan polling ulang setelah 4 detik
         this.state.currentProcessingId = null;
+        this.state.currentTypingTarget = null;
         this.state.countdownSeconds = 0;
         this.state.currentDelayTotalSeconds = 0;
         this.state.delayMode = 'idle';
@@ -241,6 +286,7 @@ class QueueWorkerService {
 
       // 2. Baris pending ditemukan -> tandai 'processing'
       this.state.currentProcessingId = pendingItem.id;
+      this.state.currentTypingTarget = null;
       this.state.delayMode = 'idle';
       this.state.countdownSeconds = 0;
       this.state.currentDelayTotalSeconds = 0;
@@ -248,42 +294,129 @@ class QueueWorkerService {
       await supabaseService.updateQueueStatus(pendingItem.id, 'processing');
       this.addLog(
         'info',
-        `[Memproses] Mengirim pesan ke ${pendingItem.no_wa_tujuan} (${pendingItem.student_name || 'Wali Siswa'})...`
+        `[Validasi] Memeriksa nomor WA ${pendingItem.no_wa_tujuan} (${pendingItem.student_name || 'Wali Siswa'})...`
       );
 
-      // 3. Eksekusi pengiriman via Sidobe WA Gateway
+      // 3. Pengecekan validitas nomor WhatsApp sebelum kirim
+      const validation = await sidobeService.checkWhatsAppNumber(pendingItem.no_wa_tujuan);
+
+      if (!this.state.isRunning || this.state.isPaused) {
+        await supabaseService.updateQueueStatus(pendingItem.id, 'pending');
+        this.state.currentProcessingId = null;
+        this.isProcessingStep = false;
+        this.notify();
+        return;
+      }
+
+      if (!validation.isValid) {
+        const invalidMsg = validation.reason || 'Nomor tidak terdaftar di WhatsApp';
+        await supabaseService.updateQueueStatus(pendingItem.id, 'failed', invalidMsg);
+        this.state.totalFailed += 1;
+        this.state.currentProcessingId = null;
+        this.isProcessingStep = false;
+        this.addLog(
+          'warning',
+          `[Dilewati] ${pendingItem.no_wa_tujuan} ditandai gagal: ${invalidMsg}. Melanjutkan antrean berikutnya.`
+        );
+        this.scheduleNextStep(250);
+        return;
+      }
+
+      // 4. Simulasi Mengetik (Typing Indicator) selama 2 hingga 4 detik secara acak
+      const typingSeconds = randomIntInclusive(2, 4);
+      this.state.currentTypingTarget = pendingItem.no_wa_tujuan;
+      this.addLog(
+        'info',
+        `[Mengetik] Simulasi status mengetik ke ${pendingItem.no_wa_tujuan} selama ${typingSeconds} detik...`
+      );
+
+      // Panggil endpoint composing/typing secara non-blocking dengan fallback try-catch aman
+      void sidobeService.sendTypingIndicator(pendingItem.no_wa_tujuan, typingSeconds * 1000);
+
+      const completedTyping = await this.runCountdown(
+        typingSeconds,
+        'typing',
+        typingSeconds
+      );
+      this.state.currentTypingTarget = null;
+
+      if (!completedTyping || this.state.isPaused || !this.state.isRunning) {
+        // Jika dijeda saat masih simulasi mengetik, kembalikan ke pending agar tidak hilang
+        await supabaseService.updateQueueStatus(pendingItem.id, 'pending');
+        this.state.currentProcessingId = null;
+        this.isProcessingStep = false;
+        this.notify();
+        return;
+      }
+
+      // 5. Eksekusi pengiriman via Sidobe WA Gateway
+      this.addLog(
+        'info',
+        `[Mengirim] Mengirim pesan ke ${pendingItem.no_wa_tujuan} (${pendingItem.student_name || 'Wali Siswa'})...`
+      );
       const result = await sidobeService.sendMessage(
         pendingItem.no_wa_tujuan,
         pendingItem.isi_pesan
       );
 
       let wasSentSuccess = false;
+      let triggeredAutoPause = false;
+
       if (result.success) {
-        // 4a. Update status ke 'sent' sebelum masuk jeda agar tidak tergandakan
+        // 6a. Update status ke 'sent', reset penghitung error beruntun
         await supabaseService.updateQueueStatus(pendingItem.id, 'sent');
         this.state.totalSent += 1;
         this.state.batchProcessedCount += 1;
+        this.state.consecutiveFailures = 0;
+        this.state.isAutoPaused = false;
+        this.state.autoPauseReason = null;
         wasSentSuccess = true;
         this.addLog(
           'success',
           `[Berhasil] WhatsApp terkirim ke ${pendingItem.no_wa_tujuan} (Gelombang ${this.state.batchProcessedCount}/${this.state.nextCooldownTarget}). Gateway: ${result.data?.gateway || 'Sidobe'}`
         );
+      } else if (result.isUnregisteredNumber) {
+        // 6b. Nomor terkonfirmasi tidak terdaftar di WhatsApp -> tandai failed tanpa memicu Circuit Breaker gateway
+        const invalidMsg = result.error || 'Nomor tidak terdaftar di WhatsApp';
+        await supabaseService.updateQueueStatus(pendingItem.id, 'failed', invalidMsg);
+        this.state.totalFailed += 1;
+        this.addLog(
+          'warning',
+          `[Dilewati] ${pendingItem.no_wa_tujuan}: ${invalidMsg}. Lanjut ke antrean berikutnya.`
+        );
       } else {
-        // 4b. Update status ke 'failed' agar aman tercatat untuk mekanisme retry
+        // 6c. Kegagalan gateway/koneksi -> catat failed & hitung Circuit Breaker
         const errorMsg = result.error || 'Gagal mengirim pesan via Sidobe';
         await supabaseService.updateQueueStatus(pendingItem.id, 'failed', errorMsg);
         this.state.totalFailed += 1;
-        this.addLog('error', `[Gagal] WhatsApp ke ${pendingItem.no_wa_tujuan}: ${errorMsg}`);
+        this.state.consecutiveFailures += 1;
+        this.addLog(
+          'error',
+          `[Gagal ${this.state.consecutiveFailures}/${MAX_CONSECUTIVE_FAILURES}] WhatsApp ke ${pendingItem.no_wa_tujuan}: ${errorMsg}`
+        );
+
+        if (this.state.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+          triggeredAutoPause = true;
+          this.state.currentProcessingId = null;
+          this.isProcessingStep = false;
+          this.triggerAutoPause(errorMsg);
+        }
       }
 
       this.state.currentProcessingId = null;
       this.isProcessingStep = false;
 
-      if (!this.state.isRunning || this.state.isPaused) {
+      if (triggeredAutoPause || !this.state.isRunning || this.state.isPaused) {
         return;
       }
 
-      // 5. ATURAN ANTI-SPAM: Batch Cooldown (2–3 menit setiap 20–25 pesan berhasil) atau Random Jitter (15–35 detik)
+      // Jika gagal karena nomor tidak terdaftar saat sendMessage, langsung lanjut tanpa menunggu jitter panjang
+      if (result.isUnregisteredNumber) {
+        this.scheduleNextStep(250);
+        return;
+      }
+
+      // 7. ATURAN ANTI-SPAM: Batch Cooldown (2–3 menit setiap 20–25 pesan berhasil) atau Random Jitter (15–35 detik)
       const antiSpam = settingsService.getSettings().waAntiSpam;
 
       if (wasSentSuccess && this.state.batchProcessedCount >= this.state.nextCooldownTarget) {
@@ -331,17 +464,26 @@ class QueueWorkerService {
     } catch (err: unknown) {
       this.isProcessingStep = false;
       this.state.currentProcessingId = null;
+      this.state.currentTypingTarget = null;
       this.state.delayMode = 'idle';
       this.state.countdownSeconds = 0;
       this.state.currentDelayTotalSeconds = 0;
       const msg = err instanceof Error ? err.message : String(err);
-      this.addLog('error', `[Worker Error] ${msg}`);
-      this.scheduleNextStep(5000);
+      this.state.consecutiveFailures += 1;
+      this.addLog(
+        'error',
+        `[Worker Error ${this.state.consecutiveFailures}/${MAX_CONSECUTIVE_FAILURES}] ${msg}`
+      );
+      if (this.state.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+        this.triggerAutoPause(msg);
+      } else {
+        this.scheduleNextStep(5000);
+      }
     }
   }
 
   /**
-   * Menjalankan hitung mundur jeda acak (jitter) maupun istirahat berkala (cooldown)
+   * Menjalankan hitung mundur simulasi mengetik (typing), jeda acak (jitter), maupun istirahat berkala (cooldown).
    * Mengembalikan true jika selesai normal, atau false jika dijeda/dibatalkan.
    */
   private runCountdown(
@@ -412,6 +554,9 @@ class QueueWorkerService {
     const antiSpam = settingsService.getSettings().waAntiSpam;
     this.state.totalSent = 0;
     this.state.totalFailed = 0;
+    this.state.consecutiveFailures = 0;
+    this.state.isAutoPaused = false;
+    this.state.autoPauseReason = null;
     this.state.cooldownCount = 0;
     this.state.batchProcessedCount = 0;
     this.state.nextCooldownTarget = randomIntInclusive(
