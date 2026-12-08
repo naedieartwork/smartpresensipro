@@ -140,7 +140,7 @@ export interface LeaveRequest {
 export interface MessageTemplate {
   id: string;
   status_category: StatusCategory;
-  variation_number?: number; // 1 to 4
+  variation_number?: number; // 1 to 8+
   message_text: string;
   created_at?: string;
 }
@@ -171,11 +171,28 @@ export interface SidobeConfig {
   simulateHttp: boolean;
 }
 
+export interface WaAntiSpamSettings {
+  jitterMinSeconds: number;
+  jitterMaxSeconds: number;
+  cooldownBatchMin: number;
+  cooldownBatchMax: number;
+  cooldownMinSeconds: number;
+  cooldownMaxSeconds: number;
+  enableTwoWayPrompt: boolean;
+}
+
+export type WorkerDelayMode = 'idle' | 'jitter' | 'cooldown';
+
 export interface WorkerState {
   isRunning: boolean;
   isPaused: boolean;
   currentProcessingId: string | null;
-  countdownSeconds: number; // 15s to 0s
+  countdownSeconds: number;
+  currentDelayTotalSeconds: number;
+  delayMode: WorkerDelayMode;
+  batchProcessedCount: number;
+  nextCooldownTarget: number;
+  cooldownCount: number;
   totalSent: number;
   totalFailed: number;
   lastRunTimestamp: string | null;

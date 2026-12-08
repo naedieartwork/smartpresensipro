@@ -13,10 +13,14 @@ import {
   Layers,
   Terminal,
   X,
+  ShieldCheck,
+  Coffee,
+  MessageCircleHeart,
 } from 'lucide-react';
-import { WaQueueItem, WorkerState, Student, Rombel } from '../types';
+import { WaQueueItem, WorkerState, Student, Rombel, WaAntiSpamSettings } from '../types';
 import { queueWorker, WorkerLogEntry } from '../services/queueWorker';
 import { supabaseService } from '../services/supabaseClient';
+import { settingsService } from '../services/settingsService';
 
 const normalizeWaNumber = (raw: string | undefined | null): string => {
   if (!raw) return '';
@@ -45,6 +49,10 @@ export const QueueWorkerDashboard: React.FC = () => {
   const [queuePage, setQueuePage] = useState<number>(1);
   const queuePerPage = 10;
   const [selectedMessage, setSelectedMessage] = useState<WaQueueItem | null>(null);
+  const [waAntiSpam, setWaAntiSpam] = useState<WaAntiSpamSettings>(
+    () => settingsService.getSettings().waAntiSpam
+  );
+  const [isUpdatingTwoWay, setIsUpdatingTwoWay] = useState<boolean>(false);
 
   const refreshQueue = async () => {
     const [items, studentData, rombelData] = await Promise.all([
@@ -58,20 +66,37 @@ export const QueueWorkerDashboard: React.FC = () => {
   };
 
   useEffect(() => {
+    let lastSig = '';
     const unsubWorker = queueWorker.subscribe((state, logList) => {
       setWorkerState(state);
       setLogs(logList);
-      refreshQueue();
+      const nextSig = `${state.currentProcessingId || ''}|${state.totalSent}|${state.totalFailed}|${state.delayMode}|${state.isPaused}`;
+      if (nextSig !== lastSig) {
+        lastSig = nextSig;
+        void refreshQueue();
+      }
     });
 
     const unsubSupabase = supabaseService.subscribe(refreshQueue);
-    refreshQueue();
+    const unsubSettings = settingsService.subscribe(() => {
+      setWaAntiSpam(settingsService.getSettings().waAntiSpam);
+    });
+    void refreshQueue();
 
     return () => {
       unsubWorker();
       unsubSupabase();
+      unsubSettings();
     };
   }, []);
+
+  const handleToggleTwoWayPrompt = async () => {
+    setIsUpdatingTwoWay(true);
+    const nextVal = !waAntiSpam.enableTwoWayPrompt;
+    setWaAntiSpam((prev) => ({ ...prev, enableTwoWayPrompt: nextVal }));
+    await settingsService.saveWaAntiSpamSettings({ enableTwoWayPrompt: nextVal });
+    setIsUpdatingTwoWay(false);
+  };
 
   const resolveQueueStudentInfo = (
     item: WaQueueItem
@@ -233,14 +258,31 @@ export const QueueWorkerDashboard: React.FC = () => {
   };
 
   const countdown = workerState.countdownSeconds;
-  const countdownPct = countdown > 0 ? ((15 - countdown) / 15) * 100 : 100;
+  const delayMode = workerState.delayMode || 'idle';
+  const isCooldown = delayMode === 'cooldown';
+  const totalDelayDuration = Math.max(
+    1,
+    workerState.currentDelayTotalSeconds || (isCooldown ? waAntiSpam.cooldownMaxSeconds : waAntiSpam.jitterMaxSeconds)
+  );
+  const countdownPct =
+    countdown > 0
+      ? Math.min(100, Math.max(0, ((totalDelayDuration - countdown) / totalDelayDuration) * 100))
+      : 100;
+
+  const formatCountdownClock = (secs: number): string => {
+    if (secs <= 0) return '0';
+    if (secs < 60) return `${secs}`;
+    const m = Math.floor(secs / 60);
+    const s = secs % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
+  };
 
   return (
     <div className="space-y-6">
       {/* Top Banner: Anti-Spam Worker Controller & Circular Timer */}
       <div className="bg-white border border-gray-200 shadow-sm rounded-2xl p-5 relative overflow-hidden">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div className="space-y-2.5 max-w-xl w-full">
+          <div className="space-y-2.5 max-w-2xl w-full">
             <div className="flex items-center justify-between sm:justify-start gap-2 flex-wrap sm:flex-nowrap">
               <div className="flex items-center gap-2">
                 <span className="w-2.5 h-2.5 rounded-full bg-cyan-500 animate-pulse shrink-0"></span>
@@ -252,16 +294,69 @@ export const QueueWorkerDashboard: React.FC = () => {
                 className={`text-[10px] font-mono uppercase px-2.5 py-0.5 rounded-full font-bold border whitespace-nowrap shrink-0 ${
                   workerState.isPaused
                     ? 'bg-amber-50 text-amber-700 border-amber-200'
+                    : isCooldown
+                    ? 'bg-violet-50 text-violet-700 border-violet-200'
                     : 'bg-emerald-50 text-emerald-700 border-emerald-200'
                 }`}
               >
-                {workerState.isPaused ? 'Worker Dijeda' : 'Worker Berjalan'}
+                {workerState.isPaused
+                  ? 'Worker Dijeda'
+                  : isCooldown
+                  ? 'Batch Cooldown'
+                  : 'Worker Berjalan'}
               </span>
             </div>
 
-            <p className="text-xs text-gray-500 leading-snug">
-              Pengiriman otomatis dengan jeda aman 15 detik antar pesan.
+            <p className="text-xs text-gray-600 leading-relaxed">
+              Proteksi Anti-Spam Meta aktif: jeda acak{' '}
+              <strong className="text-slate-900">
+                {waAntiSpam.jitterMinSeconds}–{waAntiSpam.jitterMaxSeconds} detik
+              </strong>{' '}
+              antar pesan dan istirahat otomatis{' '}
+              <strong className="text-slate-900">
+                {Math.round(waAntiSpam.cooldownMinSeconds / 60)}–{Math.round(waAntiSpam.cooldownMaxSeconds / 60)} menit
+              </strong>{' '}
+              setiap{' '}
+              <strong className="text-slate-900">
+                {waAntiSpam.cooldownBatchMin}–{waAntiSpam.cooldownBatchMax} pesan
+              </strong>{' '}
+              terkirim.
             </p>
+
+            {/* Strip Info Estimasi Gelombang & Toggle Interaksi Dua Arah */}
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-700">
+                <ShieldCheck className="w-3.5 h-3.5 text-cyan-600 shrink-0" />
+                <span>
+                  Gelombang: <strong className="font-mono">{workerState.batchProcessedCount}</strong> /{' '}
+                  <strong className="font-mono">{workerState.nextCooldownTarget}</strong> pesan
+                </span>
+              </span>
+
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-700">
+                <Coffee className="w-3.5 h-3.5 text-violet-600 shrink-0" />
+                <span>
+                  Cooldown Selesai: <strong className="font-mono">{workerState.cooldownCount}x</strong>
+                </span>
+              </span>
+
+              <button
+                type="button"
+                disabled={isUpdatingTwoWay}
+                onClick={handleToggleTwoWayPrompt}
+                title="Aktifkan/nonaktifkan ajakan ringan simpan nomor atau balas singkat pada pesan presensi"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition active:scale-95 ${
+                  waAntiSpam.enableTwoWayPrompt
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                    : 'bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100'
+                }`}
+              >
+                <MessageCircleHeart className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Ajakan 2-Arah: {waAntiSpam.enableTwoWayPrompt ? 'Aktif' : 'Nonaktif'}
+                </span>
+              </button>
+            </div>
 
             <div className="grid grid-cols-2 gap-2.5 w-full sm:flex sm:w-auto pt-1">
               <button
@@ -309,8 +404,14 @@ export const QueueWorkerDashboard: React.FC = () => {
             </div>
           </div>
 
-          {/* 15-Second Anti-Spam Timer Ring */}
-          <div className="flex items-center gap-4 bg-gray-50 p-4 rounded-2xl border border-gray-200 shrink-0 shadow-sm">
+          {/* Dynamic Anti-Spam Jitter / Batch Cooldown Timer Ring */}
+          <div
+            className={`flex items-center gap-4 p-4 rounded-2xl border shrink-0 shadow-sm ${
+              isCooldown
+                ? 'bg-violet-50/70 border-violet-200'
+                : 'bg-gray-50 border-gray-200'
+            }`}
+          >
             <div className="relative w-20 h-20 flex items-center justify-center">
               <svg className="w-20 h-20 -rotate-90 transform">
                 <circle
@@ -328,36 +429,54 @@ export const QueueWorkerDashboard: React.FC = () => {
                   r="32"
                   stroke="currentColor"
                   strokeWidth="5"
-                  className="text-cyan-500 transition-all duration-1000 ease-linear"
+                  className={`transition-all duration-1000 ease-linear ${
+                    isCooldown ? 'text-violet-600' : 'text-cyan-500'
+                  }`}
                   strokeDasharray={2 * Math.PI * 32}
                   strokeDashoffset={
-                    2 * Math.PI * 32 * (1 - (countdown > 0 ? (15 - countdown) / 15 : 1))
+                    2 * Math.PI * 32 * (1 - countdownPct / 100)
                   }
                   strokeLinecap="round"
                   fill="transparent"
                 />
               </svg>
               <div className="absolute flex flex-col items-center">
-                <span className="text-xl font-bold font-mono text-gray-900">
-                  {countdown > 0 ? countdown : 0}
+                <span className="text-lg font-bold font-mono text-gray-900">
+                  {formatCountdownClock(countdown)}
                 </span>
-                <span className="text-[9px] uppercase font-mono text-cyan-600 font-bold">
-                  {countdown > 0 ? 'Detik' : 'Ready'}
+                <span
+                  className={`text-[9px] uppercase font-bold ${
+                    isCooldown ? 'text-violet-700' : 'text-cyan-600'
+                  }`}
+                >
+                  {countdown > 0 ? (isCooldown ? 'Istirahat' : 'Detik') : 'Ready'}
                 </span>
               </div>
             </div>
 
-            <div className="space-y-1">
-              <div className="text-xs font-bold text-gray-900">Jeda Anti-Spam</div>
-              <div className="text-[11px] text-gray-500">
+            <div className="space-y-1 min-w-[165px]">
+              <div className="text-xs font-bold text-gray-900">
+                {isCooldown ? 'Batch Cooldown Aktif' : 'Random Jitter Anti-Spam'}
+              </div>
+              <div className="text-[11px] text-gray-600">
                 {countdown > 0
-                  ? `Menahan antrean berikutnya...`
+                  ? isCooldown
+                    ? 'Istirahat antar gelombang...'
+                    : 'Menunggu jeda acak...'
                   : pendingCount > 0
                   ? 'Menyiapkan paket pesan...'
                   : 'Antrean sedang bersih'}
               </div>
-              <div className="text-[10px] font-mono text-cyan-600 font-semibold">
-                Delay Wajib: 15.000 ms
+              <div
+                className={`text-[10px] font-mono font-semibold ${
+                  isCooldown ? 'text-violet-700' : 'text-cyan-600'
+                }`}
+              >
+                {countdown > 0
+                  ? isCooldown
+                    ? `Cooldown: ${totalDelayDuration}d (2–3m)`
+                    : `Jeda Acak: ${totalDelayDuration}d (15–35d)`
+                  : `Estimasi Jeda: ${waAntiSpam.jitterMinSeconds}–${waAntiSpam.jitterMaxSeconds}d`}
               </div>
             </div>
           </div>
@@ -365,15 +484,21 @@ export const QueueWorkerDashboard: React.FC = () => {
 
         {/* Live Progress Bar */}
         <div className="mt-4 pt-3 border-t border-gray-200 flex items-center gap-3">
-          <Activity className="w-4 h-4 text-cyan-600 shrink-0" />
+          <Activity className={`w-4 h-4 shrink-0 ${isCooldown ? 'text-violet-600' : 'text-cyan-600'}`} />
           <div className="flex-1 bg-gray-100 rounded-full h-2 overflow-hidden border border-gray-200">
             <div
-              className="bg-cyan-500 h-full transition-all duration-500"
+              className={`h-full transition-all duration-500 ${
+                isCooldown ? 'bg-violet-500' : 'bg-cyan-500'
+              }`}
               style={{ width: `${countdown > 0 ? countdownPct : 100}%` }}
             ></div>
           </div>
-          <span className="text-[11px] font-mono text-gray-500 shrink-0 font-semibold">
-            {countdown > 0 ? `Sisa ${countdown}s` : 'Siap Kirim'}
+          <span className="text-[11px] font-mono text-gray-600 shrink-0 font-semibold">
+            {countdown > 0
+              ? isCooldown
+                ? `Cooldown ${formatCountdownClock(countdown)}`
+                : `Jeda ${countdown}s / ${totalDelayDuration}s`
+              : 'Siap Kirim'}
           </span>
         </div>
       </div>

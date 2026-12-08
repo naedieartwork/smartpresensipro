@@ -1,6 +1,6 @@
 import { supabaseService, DEFAULT_JADWAL_HARIAN } from './supabaseClient';
 import { settingsService } from './settingsService';
-import { INITIAL_TEMPLATES } from '../data/initialData';
+import { INITIAL_TEMPLATES, TWO_WAY_INTERACTION_PROMPTS } from '../data/initialData';
 import { notificationService } from '../utils/notifications';
 import {
   StatusCategory,
@@ -406,11 +406,30 @@ export class AttendanceService {
     return 'hadir_telat';
   }
 
+  private static lastTemplateIndexByCategory: Partial<Record<StatusCategory, number>> = {};
+  private static lastTwoWayPromptIndex: number = -1;
+
+  /**
+   * Mengambil variasi footer ajakan ringan interaksi dua arah secara acak (jika diaktifkan di pengaturan)
+   */
+  public static getRandomTwoWayPrompt(): string {
+    if (!TWO_WAY_INTERACTION_PROMPTS || TWO_WAY_INTERACTION_PROMPTS.length === 0) {
+      return '';
+    }
+    let idx = Math.floor(Math.random() * TWO_WAY_INTERACTION_PROMPTS.length);
+    if (TWO_WAY_INTERACTION_PROMPTS.length > 1 && idx === AttendanceService.lastTwoWayPromptIndex) {
+      idx = (idx + 1 + Math.floor(Math.random() * (TWO_WAY_INTERACTION_PROMPTS.length - 1))) % TWO_WAY_INTERACTION_PROMPTS.length;
+    }
+    AttendanceService.lastTwoWayPromptIndex = idx;
+    return TWO_WAY_INTERACTION_PROMPTS[idx];
+  }
+
   /**
    * Logika Presensi (Spintax / Rotasi Template Acak):
    * 1. Query ke tabel message_templates berdasarkan status_category (hadir_tepat, hadir_telat, pulang, izin, sakit)
-   * 2. Memilih 1 dari 4 variasi secara acak (Math.random)
-   * 3. Me-replace variabel [NAMA], [WAKTU], {status}, [STATUS], dan kode mentah seperti HADIR_TEPAT / hadir_telat
+   * 2. Memilih 1 dari minimal 8 variasi secara acak (menghindari pengulangan identik berturut-turut)
+   * 3. Me-replace variabel [NAMA], [KELAS], [WAKTU], {status}, [STATUS], dan kode mentah seperti HADIR_TEPAT / hadir_telat
+   * 4. Menyisipkan ajakan ringan interaksi dua arah bila opsi diaktifkan di pengaturan notifikasi WA
    */
   public static async composeRandomMessage(
     studentName: string,
@@ -446,10 +465,26 @@ export class AttendanceService {
       return text;
     };
 
+    const appendTwoWayPromptIfEnabled = (baseText: string): string => {
+      const waConfig = settingsService.getSettings().waAntiSpam;
+      if (!waConfig?.enableTwoWayPrompt) return baseText;
+      const prompt = AttendanceService.getRandomTwoWayPrompt();
+      if (!prompt) return baseText;
+      return `${baseText.trim()}\n\n${prompt}`;
+    };
+
     if (templates && templates.length > 0) {
-      const randomIndex = Math.floor(Math.random() * templates.length);
+      let randomIndex = Math.floor(Math.random() * templates.length);
+      const prevIdx = AttendanceService.lastTemplateIndexByCategory[statusCategory];
+      if (templates.length > 1 && prevIdx === randomIndex) {
+        randomIndex =
+          (randomIndex + 1 + Math.floor(Math.random() * (templates.length - 1))) %
+          templates.length;
+      }
+      AttendanceService.lastTemplateIndexByCategory[statusCategory] = randomIndex;
+
       const chosenTemplate = templates[randomIndex];
-      const text = replaceVariables(chosenTemplate.message_text);
+      const text = appendTwoWayPromptIfEnabled(replaceVariables(chosenTemplate.message_text));
 
       return {
         text,
@@ -459,7 +494,9 @@ export class AttendanceService {
       };
     }
 
-    const defaultText = `Assalamu'alaikum Wr. Wb. Yth. Bapak/Ibu Wali dari *${studentName}* (Kelas ${kelasStr}), ananda tercatat presensi dengan status *${readableStatus}* pada pukul *${waktuStr}* WIB. Terima kasih.`;
+    const defaultText = appendTwoWayPromptIfEnabled(
+      `Assalamu'alaikum Wr. Wb. Yth. Bapak/Ibu Wali dari *${studentName}* (Kelas ${kelasStr}), ananda tercatat presensi dengan status *${readableStatus}* pada pukul *${waktuStr}* WIB. Terima kasih.`
+    );
     return {
       text: defaultText,
       variationIndex: 1,

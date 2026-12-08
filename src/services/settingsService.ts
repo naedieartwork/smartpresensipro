@@ -1,6 +1,6 @@
 import { supabaseService } from './supabaseClient';
 import { sidobeService } from './sidobeService';
-import { SpecialScheduleMode } from '../types';
+import { SpecialScheduleMode, WaAntiSpamSettings } from '../types';
 
 export interface TimeRange {
   start: string;
@@ -163,6 +163,16 @@ export const defaultDocumentSignatories: DocumentSignatoriesSettings = {
   petugasBkNip: 'NIP. .................................',
 };
 
+export const defaultWaAntiSpamSettings: WaAntiSpamSettings = {
+  jitterMinSeconds: 15,
+  jitterMaxSeconds: 35,
+  cooldownBatchMin: 20,
+  cooldownBatchMax: 25,
+  cooldownMinSeconds: 120,
+  cooldownMaxSeconds: 180,
+  enableTwoWayPrompt: true,
+};
+
 export interface SystemSettings {
   appLogo: string;
   appTitle: string;
@@ -180,6 +190,7 @@ export interface SystemSettings {
   backupSchedule: BackupScheduleType;
   pointRules: PointRulesSettings;
   documentSignatories: DocumentSignatoriesSettings;
+  waAntiSpam: WaAntiSpamSettings;
   timeRanges: {
     tepat: TimeRange;
     telat: TimeRange;
@@ -210,6 +221,7 @@ const defaultSettings: SystemSettings = {
   backupSchedule: 'Mingguan',
   pointRules: defaultPointRules,
   documentSignatories: defaultDocumentSignatories,
+  waAntiSpam: defaultWaAntiSpamSettings,
   timeRanges: {
     tepat: { start: '06:00', end: '07:15' },
     telat: { start: '07:16', end: '09:00' },
@@ -217,6 +229,48 @@ const defaultSettings: SystemSettings = {
     pulang: { start: '14:01', end: '18:00' },
   },
 };
+
+function sanitizeWaAntiSpam(raw?: Partial<WaAntiSpamSettings> | null): WaAntiSpamSettings {
+  const jMin =
+    typeof raw?.jitterMinSeconds === 'number' && raw.jitterMinSeconds >= 10
+      ? Math.round(raw.jitterMinSeconds)
+      : defaultWaAntiSpamSettings.jitterMinSeconds;
+  const jMax =
+    typeof raw?.jitterMaxSeconds === 'number' && raw.jitterMaxSeconds >= jMin
+      ? Math.round(raw.jitterMaxSeconds)
+      : Math.max(jMin, defaultWaAntiSpamSettings.jitterMaxSeconds);
+
+  const bMin =
+    typeof raw?.cooldownBatchMin === 'number' && raw.cooldownBatchMin >= 5
+      ? Math.round(raw.cooldownBatchMin)
+      : defaultWaAntiSpamSettings.cooldownBatchMin;
+  const bMax =
+    typeof raw?.cooldownBatchMax === 'number' && raw.cooldownBatchMax >= bMin
+      ? Math.round(raw.cooldownBatchMax)
+      : Math.max(bMin, defaultWaAntiSpamSettings.cooldownBatchMax);
+
+  const cMin =
+    typeof raw?.cooldownMinSeconds === 'number' && raw.cooldownMinSeconds >= 30
+      ? Math.round(raw.cooldownMinSeconds)
+      : defaultWaAntiSpamSettings.cooldownMinSeconds;
+  const cMax =
+    typeof raw?.cooldownMaxSeconds === 'number' && raw.cooldownMaxSeconds >= cMin
+      ? Math.round(raw.cooldownMaxSeconds)
+      : Math.max(cMin, defaultWaAntiSpamSettings.cooldownMaxSeconds);
+
+  return {
+    jitterMinSeconds: jMin,
+    jitterMaxSeconds: jMax,
+    cooldownBatchMin: bMin,
+    cooldownBatchMax: bMax,
+    cooldownMinSeconds: cMin,
+    cooldownMaxSeconds: cMax,
+    enableTwoWayPrompt:
+      typeof raw?.enableTwoWayPrompt === 'boolean'
+        ? raw.enableTwoWayPrompt
+        : defaultWaAntiSpamSettings.enableTwoWayPrompt,
+  };
+}
 
 /**
  * Auto-Compress Gambar Logo (< 15 KB via HTML5 Canvas, MAX_SIZE = 128px, Transparan WebP/PNG)
@@ -425,6 +479,7 @@ class SettingsService {
             ...defaultDocumentSignatories,
             ...(parsed.documentSignatories || {}),
           },
+          waAntiSpam: sanitizeWaAntiSpam(parsed.waAntiSpam),
           timeRanges: {
             ...defaultSettings.timeRanges,
             ...(parsed.timeRanges || {}),
@@ -465,6 +520,10 @@ class SettingsService {
         ...current.documentSignatories,
         ...(newSettings.documentSignatories || {}),
       },
+      waAntiSpam: sanitizeWaAntiSpam({
+        ...(current.waAntiSpam || defaultWaAntiSpamSettings),
+        ...(newSettings.waAntiSpam || {}),
+      }),
       timeRanges: {
         ...current.timeRanges,
         ...(newSettings.timeRanges || {}),
@@ -576,6 +635,7 @@ class SettingsService {
         let remoteSemester: 'Ganjil' | 'Genap' = current.semester || 'Ganjil';
         let remotePointRules = current.pointRules || defaultPointRules;
         let remoteDocSignatories = current.documentSignatories || defaultDocumentSignatories;
+        let remoteWaAntiSpam = current.waAntiSpam || defaultWaAntiSpamSettings;
 
         let remoteSpecialEnabled = current.special_schedule_enabled ?? false;
         let remoteSpecialDay =
@@ -675,6 +735,9 @@ class SettingsService {
               ...tc.documentSignatories,
             };
           }
+          if (tc.waAntiSpam && typeof tc.waAntiSpam === 'object') {
+            remoteWaAntiSpam = sanitizeWaAntiSpam(tc.waAntiSpam);
+          }
           if (tc.waliKelasMap && typeof tc.waliKelasMap === 'object') {
             const currentWali = supabaseService.getWaliKelasMap();
             try {
@@ -722,6 +785,7 @@ class SettingsService {
           backupSchedule: remoteBackupSchedule,
           pointRules: remotePointRules,
           documentSignatories: remoteDocSignatories,
+          waAntiSpam: remoteWaAntiSpam,
           timeRanges: remoteTimeRanges,
         });
 
@@ -784,6 +848,7 @@ class SettingsService {
             backupSchedule: current.backupSchedule,
             pointRules: current.pointRules,
             documentSignatories: nextSignatories,
+            waAntiSpam: current.waAntiSpam || defaultWaAntiSpamSettings,
             waliKelasMap: supabaseService.getWaliKelasMap(),
             studentWaliMap: supabaseService.getStudentWaliMap(),
           },
@@ -796,6 +861,78 @@ class SettingsService {
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err?.message || String(err) };
+    }
+  }
+
+  /**
+   * Simpan konfigurasi keamanan anti-spam WA (random jitter, cooldown, & interaksi dua arah)
+   */
+  async saveWaAntiSpamSettings(
+    updates: Partial<WaAntiSpamSettings>
+  ): Promise<{ success: boolean; error?: string; waAntiSpam: WaAntiSpamSettings }> {
+    const current = this.getSettings();
+    const nextWaAntiSpam = sanitizeWaAntiSpam({
+      ...(current.waAntiSpam || defaultWaAntiSpamSettings),
+      ...updates,
+    });
+
+    this.saveSettings({
+      waAntiSpam: nextWaAntiSpam,
+    });
+
+    try {
+      const supabase = supabaseService.getClient();
+      const { data: existingRow } = await supabase
+        .from('app_settings')
+        .select('time_config')
+        .eq('id', 1)
+        .maybeSingle();
+
+      const existingTimeConfig =
+        existingRow?.time_config && typeof existingRow.time_config === 'object'
+          ? existingRow.time_config
+          : {};
+
+      const { error } = await supabase
+        .from('app_settings')
+        .upsert({
+          id: 1,
+          app_title: current.appTitle,
+          app_subtitle: current.appSubtitle,
+          app_logo: current.appLogo,
+          wa_api_token: sidobeService.getConfig().apiToken,
+          auto_mode: current.isAutomaticMode,
+          time_config: {
+            ...existingTimeConfig,
+            ...current.timeRanges,
+            primaryAccent: current.primaryAccent,
+            academicYear: current.academicYear,
+            semester: current.semester,
+            special_schedule_enabled: current.special_schedule_enabled,
+            special_schedule_day: current.special_schedule_day,
+            special_schedule_mode: current.special_schedule_mode,
+            special_schedule_time: current.special_schedule_time,
+            lastBackupDate: current.lastBackupDate,
+            backupSchedule: current.backupSchedule,
+            pointRules: current.pointRules,
+            documentSignatories: current.documentSignatories,
+            waAntiSpam: nextWaAntiSpam,
+            waliKelasMap: supabaseService.getWaliKelasMap(),
+            studentWaliMap: supabaseService.getStudentWaliMap(),
+          },
+          updated_at: new Date().toISOString(),
+        });
+
+      if (error) {
+        return { success: false, error: error.message, waAntiSpam: nextWaAntiSpam };
+      }
+      return { success: true, waAntiSpam: nextWaAntiSpam };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || String(err),
+        waAntiSpam: nextWaAntiSpam,
+      };
     }
   }
 
@@ -819,6 +956,7 @@ class SettingsService {
     timeRanges: SystemSettings['timeRanges'];
     pointRules?: PointRulesSettings;
     documentSignatories?: DocumentSignatoriesSettings;
+    waAntiSpam?: WaAntiSpamSettings;
   }): Promise<{ success: boolean; error?: string }> {
     const current = this.getSettings();
     const cleanedTitle = payload.appTitle.trim() || DEFAULT_APP_TITLE;
@@ -847,6 +985,9 @@ class SettingsService {
     const cleanedPointRules = payload.pointRules || current.pointRules || defaultPointRules;
     const cleanedDocSignatories =
       payload.documentSignatories || current.documentSignatories || defaultDocumentSignatories;
+    const cleanedWaAntiSpam = sanitizeWaAntiSpam(
+      payload.waAntiSpam || current.waAntiSpam || defaultWaAntiSpamSettings
+    );
 
     // Update cache lokal & state terlebih dahulu agar Navbar berubah seketika
     this.saveSettings({
@@ -863,6 +1004,7 @@ class SettingsService {
       special_schedule_time: cleanedSpecialTime,
       pointRules: cleanedPointRules,
       documentSignatories: cleanedDocSignatories,
+      waAntiSpam: cleanedWaAntiSpam,
       timeRanges: payload.timeRanges,
     });
 
@@ -897,6 +1039,7 @@ class SettingsService {
             backupSchedule: current.backupSchedule,
             pointRules: cleanedPointRules,
             documentSignatories: cleanedDocSignatories,
+            waAntiSpam: cleanedWaAntiSpam,
             waliKelasMap: supabaseService.getWaliKelasMap(),
             studentWaliMap: supabaseService.getStudentWaliMap(),
           },

@@ -848,7 +848,9 @@ class SupabaseService {
         (d) => String(d.status_category).trim().toLowerCase() === catLower
       );
 
-      for (let i = 0; i < 4; i++) {
+      const targetCount = Math.max(8, defaultsForCat.length, matched.length);
+
+      for (let i = 0; i < targetCount; i++) {
         const item = matched[i];
         const fallback = defaultsForCat[i];
         if (item && String(item.message_text || item.text || item.isi_pesan || '').trim() !== '') {
@@ -1019,7 +1021,7 @@ class SupabaseService {
           )
         );
       } else {
-        // Bersihkan dan masukkan 20 baris terbaru agar tersinkronisasi penuh di Supabase
+        // Bersihkan dan masukkan seluruh template terbaru agar tersinkronisasi penuh di Supabase
         await this.client
           .from('message_templates')
           .delete()
@@ -1405,14 +1407,25 @@ class SupabaseService {
     const sent_at = status === 'sent' ? new Date().toISOString() : undefined;
     try {
       const updatePayload: Record<string, any> = { status };
-      if (sent_at) updatePayload.sent_at = sent_at;
-      if (errorMessage) updatePayload.error_message = errorMessage;
+      if (status === 'sent') {
+        updatePayload.sent_at = sent_at;
+        updatePayload.error_message = null;
+      } else if (status === 'pending') {
+        updatePayload.sent_at = null;
+        updatePayload.error_message = null;
+      } else if (status === 'failed') {
+        updatePayload.error_message =
+          (errorMessage || 'Gagal mengirim pesan WhatsApp.').slice(0, 1000);
+      } else if (errorMessage) {
+        updatePayload.error_message = errorMessage.slice(0, 1000);
+      }
 
       const { error } = await this.client.from('wa_queue').update(updatePayload).eq('id', id);
       if (!error) {
         this.notify();
         return true;
       }
+      console.error('Supabase updateQueueStatus error:', error.message);
     } catch (err) {
       console.error('Error updating queue status:', err);
     }

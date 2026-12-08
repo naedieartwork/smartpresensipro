@@ -7,10 +7,12 @@ import {
   Eye,
   EyeOff,
   Code2,
+  MessageCircleHeart,
 } from 'lucide-react';
 import { MessageTemplate, StatusCategory } from '../types';
-import { INITIAL_TEMPLATES } from '../data/initialData';
+import { INITIAL_TEMPLATES, TWO_WAY_INTERACTION_PROMPTS } from '../data/initialData';
 import { supabaseService } from '../services/supabaseClient';
+import { settingsService } from '../services/settingsService';
 import { AttendanceService, formatReadableStatus } from '../services/attendanceService';
 import { sound } from '../utils/audio';
 
@@ -27,7 +29,9 @@ const CATEGORIES: { key: StatusCategory; label: string; color: string }[] = [
   { key: 'sakit', label: 'Sakit', color: 'rose' },
 ];
 
-function ensureTwentyTemplates(list?: MessageTemplate[] | null): MessageTemplate[] {
+const VARIATIONS_PER_CATEGORY = 8;
+
+function ensureTemplatesComplete(list?: MessageTemplate[] | null): MessageTemplate[] {
   if (!list || !Array.isArray(list) || list.length === 0) {
     return INITIAL_TEMPLATES.map((t) => ({ ...t }));
   }
@@ -41,13 +45,14 @@ function ensureTwentyTemplates(list?: MessageTemplate[] | null): MessageTemplate
     const defaultsForCat = INITIAL_TEMPLATES.filter(
       (item) => String(item.status_category || '').trim().toLowerCase() === catKeyLower
     );
+    const targetCount = Math.max(VARIATIONS_PER_CATEGORY, defaultsForCat.length, matched.length);
 
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < targetCount; i++) {
       const existing = matched[i];
       const fallback = defaultsForCat[i];
       if (existing && String(existing.message_text || '').trim() !== '') {
         result.push({
-          id: existing.id || fallback.id,
+          id: existing.id || fallback?.id || `tmpl-${cat.key}-${i + 1}`,
           status_category: cat.key,
           variation_number: i + 1,
           message_text: existing.message_text,
@@ -70,7 +75,7 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
   onExternalTemplatesChange,
 }) => {
   const [templates, setTemplates] = useState<MessageTemplate[]>(() =>
-    ensureTwentyTemplates(externalTemplates)
+    ensureTemplatesComplete(externalTemplates)
   );
   // Default ke '' ("Pilih Kategori Template...") saat halaman pertama kali dibuka
   const [categoryFilter, setCategoryFilter] = useState<StatusCategory | 'all' | ''>('');
@@ -81,9 +86,13 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
   const [isSavingAll, setIsSavingAll] = useState<boolean>(false);
   const [saveAllSuccess, setSaveAllSuccess] = useState<boolean>(false);
   const [isResetting, setIsResetting] = useState<boolean>(false);
+  const [enableTwoWayPrompt, setEnableTwoWayPrompt] = useState<boolean>(
+    () => settingsService.getSettings().waAntiSpam.enableTwoWayPrompt
+  );
+  const [isSavingTwoWay, setIsSavingTwoWay] = useState<boolean>(false);
 
   const syncState = (nextTemplates: MessageTemplate[]) => {
-    const normalized = ensureTwentyTemplates(nextTemplates);
+    const normalized = ensureTemplatesComplete(nextTemplates);
     setTemplates(normalized);
     if (onExternalTemplatesChange) {
       onExternalTemplatesChange(normalized);
@@ -101,13 +110,28 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
 
   useEffect(() => {
     loadTemplates();
+    const unsubSettings = settingsService.subscribe(() => {
+      setEnableTwoWayPrompt(settingsService.getSettings().waAntiSpam.enableTwoWayPrompt);
+    });
+    return () => {
+      unsubSettings();
+    };
   }, []);
 
   useEffect(() => {
     if (externalTemplates && externalTemplates.length > 0) {
-      setTemplates(ensureTwentyTemplates(externalTemplates));
+      setTemplates(ensureTemplatesComplete(externalTemplates));
     }
   }, [externalTemplates]);
+
+  const handleToggleTwoWayPrompt = async () => {
+    setIsSavingTwoWay(true);
+    const nextVal = !enableTwoWayPrompt;
+    setEnableTwoWayPrompt(nextVal);
+    await settingsService.saveWaAntiSpamSettings({ enableTwoWayPrompt: nextVal });
+    sound.playSuccess();
+    setIsSavingTwoWay(false);
+  };
 
   const togglePreviewForCard = (id: string) => {
     setExpandedPreviewIds((prev) => ({
@@ -116,7 +140,11 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
     }));
   };
 
-  const renderLivePreview = (rawText: string, statusCategory: StatusCategory): string => {
+  const renderLivePreview = (
+    rawText: string,
+    statusCategory: StatusCategory,
+    variationNum: number = 1
+  ): string => {
     const sampleName = 'Muhammad Rizky Pratama';
     const sampleClass = '1A';
     const sampleTime = AttendanceService.formatTime(new Date());
@@ -136,6 +164,13 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
     text = text.replace(/\{status\}/gi, sampleStatus);
     text = text.replace(/\bHADIR_TEPAT\b/gi, 'Hadir Tepat Waktu');
     text = text.replace(/\bHADIR_TELAT\b/gi, 'Hadir Terlambat');
+
+    if (enableTwoWayPrompt && TWO_WAY_INTERACTION_PROMPTS.length > 0) {
+      const sampleFooter =
+        TWO_WAY_INTERACTION_PROMPTS[(Math.max(1, variationNum) - 1) % TWO_WAY_INTERACTION_PROMPTS.length];
+      text = `${text.trim()}\n\n${sampleFooter}`;
+    }
+
     return text;
   };
 
@@ -183,7 +218,11 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
   };
 
   const handleResetDefaultTemplates = async () => {
-    if (confirm('Kembalikan ke-20 template pesan ke pengaturan default (4 variasi per kategori)?')) {
+    if (
+      confirm(
+        `Kembalikan ke-${INITIAL_TEMPLATES.length} template pesan ke pengaturan default (${VARIATIONS_PER_CATEGORY} variasi per kategori)?`
+      )
+    ) {
       setIsResetting(true);
       const resetList = await supabaseService.resetTemplatesToDefault();
       syncState(resetList);
@@ -232,11 +271,13 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
                 <div className="flex items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-cyan-500 animate-pulse"></span>
                   <h2 className="text-base font-bold text-gray-900">
-                    20 Template Pesan WhatsApp (Variasi Otomatis Anti-Spam)
+                    {templates.length} Template Pesan WhatsApp (Variasi Anti-Spam)
                   </h2>
                 </div>
                 <p className="text-xs text-gray-500 mt-1 leading-relaxed">
-                  Tersedia <strong>5 Kategori Kehadiran</strong> dengan masing-masing <strong>4 variasi pesan unik</strong> (Total 20 template). Edit langsung teks pada kotak di bawah lalu klik <strong>Simpan Pengaturan</strong>.
+                  Tersedia <strong>5 Kategori Kehadiran</strong> dengan masing-masing{' '}
+                  <strong>{VARIATIONS_PER_CATEGORY} variasi pesan unik</strong> (Total {templates.length} template).
+                  Edit langsung teks pada kotak di bawah lalu klik <strong>Simpan {templates.length} Template</strong>.
                 </p>
               </div>
             </div>
@@ -258,9 +299,49 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
                 className="px-4 py-2 rounded-xl text-xs font-bold bg-cyan-500 hover:bg-cyan-600 text-white transition flex items-center gap-1.5 shadow-sm active:scale-95"
               >
                 {saveAllSuccess ? <Check className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
-                <span>{saveAllSuccess ? 'Tersimpan!' : isSavingAll ? 'Menyimpan...' : 'Simpan 20 Template'}</span>
+                <span>
+                  {saveAllSuccess
+                    ? 'Tersimpan!'
+                    : isSavingAll
+                    ? 'Menyimpan...'
+                    : `Simpan ${templates.length} Template`}
+                </span>
               </button>
             </div>
+          </div>
+
+          {/* Toggle Opsi Ajakan Halus Interaksi Dua Arah */}
+          <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200/80 flex items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <MessageCircleHeart className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <div className="text-xs font-bold text-emerald-950">
+                  Ajakan Halus Interaksi Dua Arah (Anti-Spam)
+                </div>
+                <p className="text-[11px] text-emerald-800/90 leading-relaxed">
+                  Sisipkan catatan ringan di akhir pesan agar wali murid menyimpan nomor sekolah atau membalas singkat (mis. &quot;Baik&quot; / &quot;Terima kasih&quot;).
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={isSavingTwoWay}
+              onClick={handleToggleTwoWayPrompt}
+              aria-pressed={enableTwoWayPrompt}
+              className={`w-14 h-8 rounded-full transition-colors relative p-1 shrink-0 border ${
+                enableTwoWayPrompt
+                  ? 'bg-emerald-500 border-emerald-400'
+                  : 'bg-gray-300 border-gray-400'
+              }`}
+            >
+              <div
+                className={`w-6 h-6 rounded-full bg-white shadow-sm transition-transform flex items-center justify-center font-bold text-[9px] text-gray-900 ${
+                  enableTwoWayPrompt ? 'translate-x-6' : 'translate-x-0'
+                }`}
+              >
+                {enableTwoWayPrompt ? 'ON' : 'OFF'}
+              </div>
+            </button>
           </div>
 
           {/* Filter Kategori:
@@ -276,7 +357,11 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
                 Pilih Kategori Template{' '}
                 {categoryFilter === ''
                   ? '(Pilih Kategori untuk Menampilkan)'
-                  : `(${categoryFilter === 'all' ? 20 : 4} Template Ditampilkan)`}
+                  : `(${
+                      categoryFilter === 'all'
+                        ? templates.length
+                        : getCategoryCount(categoryFilter as StatusCategory)
+                    } Template Ditampilkan)`}
               </label>
               <select
                 id="wa-template-category-select"
@@ -293,11 +378,11 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
                 </option>
                 {CATEGORIES.map((cat) => (
                   <option key={cat.key} value={cat.key}>
-                    {cat.label} (4 Template)
+                    {cat.label} ({getCategoryCount(cat.key)} Template)
                   </option>
                 ))}
                 <option value="all">
-                  Semua Kategori (20 Template)
+                  Semua Kategori ({templates.length} Template)
                 </option>
               </select>
             </div>
@@ -392,7 +477,7 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
                 onClick={() => setCategoryFilter(cat.key)}
                 className="px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-cyan-50 text-slate-700 hover:text-cyan-700 border border-slate-200 hover:border-cyan-200 text-xs font-bold transition-all duration-300 active:scale-95"
               >
-                {cat.label} (4 Template)
+                {cat.label} ({getCategoryCount(cat.key)} Template)
               </button>
             ))}
             <button
@@ -400,7 +485,7 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
               onClick={() => setCategoryFilter('all')}
               className="px-3 py-1.5 rounded-xl bg-cyan-50 hover:bg-cyan-100 text-cyan-700 border border-cyan-200 text-xs font-bold transition-all duration-300 active:scale-95"
             >
-              Semua Kategori (20 Template)
+              Semua Kategori ({templates.length} Template)
             </button>
           </div>
         </div>
@@ -420,8 +505,8 @@ export const TemplateManager: React.FC<TemplateManagerProps> = ({
             badgeColor = 'bg-rose-50 text-rose-700 border-rose-200';
           }
 
-          const variationNum = tmpl.variation_number || (idx % 4) + 1;
-          const previewText = renderLivePreview(tmpl.message_text, catLower);
+          const variationNum = tmpl.variation_number || (idx % VARIATIONS_PER_CATEGORY) + 1;
+          const previewText = renderLivePreview(tmpl.message_text, catLower, variationNum);
           const isSingleSaving = savingId === tmpl.id;
           const isSingleSaved = savedId === tmpl.id;
           const isPreviewVisible = Boolean(expandedPreviewIds[tmpl.id]);

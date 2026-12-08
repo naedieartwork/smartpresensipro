@@ -38,6 +38,8 @@ import {
   XCircle,
   Smartphone,
   Download,
+  Coffee,
+  MessageCircleHeart,
 } from 'lucide-react';
 import { sidobeService } from '../services/sidobeService';
 import {
@@ -52,7 +54,7 @@ import {
   applyThemeAccent,
 } from '../services/settingsService';
 import { supabaseService } from '../services/supabaseClient';
-import { MessageTemplate, AppUser, SpecialScheduleMode } from '../types';
+import { MessageTemplate, AppUser, SpecialScheduleMode, WaAntiSpamSettings } from '../types';
 import { INITIAL_TEMPLATES } from '../data/initialData';
 import { sound } from '../utils/audio';
 import { TemplateManager } from './TemplateManager';
@@ -146,11 +148,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     currentSettings.special_schedule_time || '10:00'
   );
 
-  // Tab 3: WA Gateway (Khusus Ganti Token Instansi)
+  // Tab 3: WA Gateway (Khusus Ganti Token Instansi & Keamanan Anti-Spam)
   const [sidobeToken, setSidobeToken] = useState<string>(currentSidobe.apiToken);
   const [showToken, setShowToken] = useState<boolean>(false);
+  const [waAntiSpam, setWaAntiSpam] = useState<WaAntiSpamSettings>(currentSettings.waAntiSpam);
+  const [isSavingAntiSpam, setIsSavingAntiSpam] = useState<boolean>(false);
+  const [antiSpamFeedback, setAntiSpamFeedback] = useState<{ success: boolean; message: string } | null>(null);
 
-  // Tab 4: 20 Template WA (Spintax)
+  // Tab 4: 40 Template WA (Spintax)
   const [templates, setTemplates] = useState<MessageTemplate[]>(() =>
     INITIAL_TEMPLATES.map((t) => ({ ...t }))
   );
@@ -202,6 +207,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         const sid = sidobeService.getConfig();
         setSidobeToken(sid.apiToken);
+        setWaAntiSpam(s.waAntiSpam);
       };
 
       applyCurrent();
@@ -587,6 +593,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  // Card 5b: Simpan Pengaturan Keamanan Anti-Spam WA
+  const handleSaveAntiSpamCard = async (nextConfig: WaAntiSpamSettings = waAntiSpam) => {
+    setIsSavingAntiSpam(true);
+    setAntiSpamFeedback(null);
+    try {
+      const res = await settingsService.saveWaAntiSpamSettings(nextConfig);
+      setWaAntiSpam(res.waAntiSpam);
+      if (onSettingsChanged) onSettingsChanged();
+
+      if (res.success) {
+        sound.playSuccess();
+        setAntiSpamFeedback({
+          success: true,
+          message: 'Pengaturan keamanan anti-spam & interaksi 2-arah tersimpan!',
+        });
+      } else {
+        sound.playAlert();
+        setAntiSpamFeedback({
+          success: false,
+          message: `Tersimpan secara lokal: ${res.error}`,
+        });
+      }
+    } catch (err: any) {
+      sound.playAlert();
+      setAntiSpamFeedback({
+        success: false,
+        message: 'Gagal menyimpan pengaturan anti-spam: ' + (err?.message || String(err)),
+      });
+    } finally {
+      setIsSavingAntiSpam(false);
+      setTimeout(() => setAntiSpamFeedback(null), 4000);
+    }
+  };
+
   const hasTokenConfigured = sidobeToken.trim().length > 0;
   const isBase64Logo = appLogo.startsWith('data:image/');
   const compressedSizeKB = isBase64Logo ? getBase64SizeKB(appLogo) : 0;
@@ -628,7 +668,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     },
     templates: {
       title: 'Template WA',
-      subtitle: 'Sesuaikan 20 variasi format pesan otomatis WhatsApp sekolah.',
+      subtitle: `Sesuaikan ${templates.length || INITIAL_TEMPLATES.length} variasi format pesan otomatis WhatsApp sekolah.`,
     },
     backup: {
       title: 'Backup & Maintenance',
@@ -832,7 +872,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 Template WA
               </div>
               <div className="text-[11px] font-medium text-slate-500 mt-0.5 truncate">
-                {templates.length || 20} Variasi Format Pesan
+                {templates.length || INITIAL_TEMPLATES.length} Variasi Format Pesan
               </div>
             </div>
           </button>
@@ -2164,67 +2204,70 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
       )}
 
-      {/* TAB 3: API WA GATEWAY (Khusus Super Admin) */}
+      {/* TAB 3: API WA GATEWAY & KEAMANAN ANTI-SPAM (Khusus Super Admin) */}
       {activeTab === 'gateway' && isCurrentUserSuperAdmin && (
-        <div className="max-w-2xl animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 sm:p-6 space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-gray-100">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-xl bg-cyan-50 border border-cyan-200 flex items-center justify-center text-cyan-600 shrink-0">
-                  <KeyRound className="w-5 h-5" />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 animate-in fade-in duration-150">
+          {/* Kartu Kiri: Token API WA Gateway */}
+          <div className="lg:col-span-6 bg-white rounded-2xl border border-gray-200 shadow-sm p-5 sm:p-6 space-y-5 flex flex-col justify-between">
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-gray-100">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-10 h-10 rounded-xl bg-cyan-50 border border-cyan-200 flex items-center justify-center text-cyan-600 shrink-0">
+                    <KeyRound className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-base font-bold text-gray-900">
+                      Token WhatsApp Gateway Sekolah
+                    </h2>
+                    <p className="text-xs text-gray-500">
+                      Masukkan kode token WhatsApp Gateway milik sekolah untuk mengirim notifikasi kehadiran ke orang tua/wali siswa.
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h2 className="text-base font-bold text-gray-900">
-                    Token WhatsApp Gateway Sekolah
-                  </h2>
-                  <p className="text-xs text-gray-500">
-                    Masukkan kode token WhatsApp Gateway milik sekolah untuk mengirim notifikasi kehadiran ke orang tua/wali siswa.
-                  </p>
+              </div>
+
+              <div className="space-y-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <label className="text-gray-800 font-bold">
+                    Kode Token / Secret Key WhatsApp
+                  </label>
+                  <span
+                    className={`text-[10px] font-mono px-2.5 py-0.5 rounded-md font-semibold ${
+                      hasTokenConfigured
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        : 'bg-amber-50 text-amber-700 border border-amber-200'
+                    }`}
+                  >
+                    {hasTokenConfigured ? 'Status: Aktif' : 'Belum Diisi'}
+                  </span>
                 </div>
-              </div>
-            </div>
 
-            <div className="space-y-2.5 text-xs">
-              <div className="flex items-center justify-between">
-                <label className="text-gray-800 font-bold">
-                  Kode Token / Secret Key WhatsApp
-                </label>
-                <span
-                  className={`text-[10px] font-mono px-2.5 py-0.5 rounded-md font-semibold ${
-                    hasTokenConfigured
-                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                      : 'bg-amber-50 text-amber-700 border border-amber-200'
-                  }`}
-                >
-                  {hasTokenConfigured ? 'Status: Aktif' : 'Belum Diisi'}
-                </span>
-              </div>
+                <div className="relative">
+                  <input
+                    type={showToken ? 'text' : 'password'}
+                    value={sidobeToken}
+                    onChange={(e) => setSidobeToken(e.target.value)}
+                    placeholder="Tempel (paste) kode token WhatsApp sekolah di sini..."
+                    className="w-full bg-gray-50 border border-gray-200 rounded-xl pl-4 pr-12 py-3 text-xs text-gray-900 font-mono focus:bg-white focus:outline-none focus:border-cyan-500 shadow-sm transition"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowToken(!showToken)}
+                    title={showToken ? 'Sembunyikan Token' : 'Tampilkan Token'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-200/60 transition"
+                  >
+                    {showToken ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
 
-              <div className="relative">
-                <input
-                  type={showToken ? 'text' : 'password'}
-                  value={sidobeToken}
-                  onChange={(e) => setSidobeToken(e.target.value)}
-                  placeholder="Tempel (paste) kode token WhatsApp sekolah di sini..."
-                  className="w-full bg-gray-50 border border-gray-200 rounded-xl pl-4 pr-12 py-3 text-xs text-gray-900 font-mono focus:bg-white focus:outline-none focus:border-cyan-500 shadow-sm transition"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowToken(!showToken)}
-                  title={showToken ? 'Sembunyikan Token' : 'Tampilkan Token'}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-200/60 transition"
-                >
-                  {showToken ? (
-                    <EyeOff className="w-4 h-4" />
-                  ) : (
-                    <Eye className="w-4 h-4" />
-                  )}
-                </button>
+                <p className="hidden md:block text-xs text-gray-500 leading-relaxed">
+                  Ketuk ikon mata di sebelah kanan untuk melihat atau menyembunyikan karakter token.
+                </p>
               </div>
-
-              <p className="hidden md:block text-xs text-gray-500 leading-relaxed">
-                Ketuk ikon mata di sebelah kanan untuk melihat atau menyembunyikan karakter token.
-              </p>
             </div>
 
             <div className="flex items-center justify-between pt-4 border-t border-gray-100 text-xs">
@@ -2243,6 +2286,118 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               >
                 <Save className="w-4 h-4" />
                 <span>{isSavingGateway ? 'Menyimpan...' : 'Simpan Token WhatsApp'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Kartu Kanan: Proteksi Anti-Spam & Interaksi Dua Arah */}
+          <div className="lg:col-span-6 bg-white rounded-2xl border border-gray-200 shadow-sm p-5 sm:p-6 space-y-5 flex flex-col justify-between">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2 pb-4 border-b border-gray-100">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600 shrink-0">
+                    <ShieldCheck className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-base font-bold text-gray-900">
+                      Keamanan Anti-Spam Meta
+                    </h2>
+                    <p className="text-xs text-gray-500">
+                      Ritme pengiriman alami dengan Random Jitter, Batch Cooldown, dan ajakan interaksi 2 arah.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Estimasi Parameter Anti-Spam Aktif */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="p-3.5 rounded-xl bg-cyan-50/60 border border-cyan-200/80 space-y-1">
+                  <div className="flex items-center gap-1.5 font-bold text-cyan-950">
+                    <Clock className="w-4 h-4 text-cyan-600 shrink-0" />
+                    <span>Random Jitter Antar Pesan</span>
+                  </div>
+                  <div className="text-sm font-extrabold font-mono text-cyan-700">
+                    {waAntiSpam.jitterMinSeconds}–{waAntiSpam.jitterMaxSeconds} Detik
+                  </div>
+                  <p className="text-[11px] text-cyan-900/80 leading-relaxed">
+                    Jeda acak di setiap pengiriman pesan agar pola kirim tampak alami dan tidak ritmis seperti bot.
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-violet-50/60 border border-violet-200/80 space-y-1">
+                  <div className="flex items-center gap-1.5 font-bold text-violet-950">
+                    <Coffee className="w-4 h-4 text-violet-600 shrink-0" />
+                    <span>Batch Cooldown Berkala</span>
+                  </div>
+                  <div className="text-sm font-extrabold font-mono text-violet-700">
+                    {Math.round(waAntiSpam.cooldownMinSeconds / 60)}–{Math.round(waAntiSpam.cooldownMaxSeconds / 60)} Menit / {waAntiSpam.cooldownBatchMin}–{waAntiSpam.cooldownBatchMax} Pesan
+                  </div>
+                  <p className="text-[11px] text-violet-900/80 leading-relaxed">
+                    Worker otomatis beristirahat 120–180 detik setelah memproses 1 gelombang pesan berhasil.
+                  </p>
+                </div>
+              </div>
+
+              {/* Opsi Toggle Ajakan Ringan Interaksi Dua Arah */}
+              <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 flex items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-950">
+                    <MessageCircleHeart className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>Ajakan Halus Interaksi Dua Arah</span>
+                  </div>
+                  <p className="text-[11px] text-emerald-900/90 leading-relaxed">
+                    Menambahkan catatan ringan di akhir notifikasi (ajakan menyimpan nomor sekolah atau membalas singkat seperti &quot;Baik&quot; / &quot;Terima kasih&quot;) untuk meningkatkan skor interaksi alami.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const updated = {
+                      ...waAntiSpam,
+                      enableTwoWayPrompt: !waAntiSpam.enableTwoWayPrompt,
+                    };
+                    setWaAntiSpam(updated);
+                    void handleSaveAntiSpamCard(updated);
+                  }}
+                  aria-pressed={waAntiSpam.enableTwoWayPrompt}
+                  className={`w-16 h-9 rounded-full transition-colors relative p-1 shrink-0 border ${
+                    waAntiSpam.enableTwoWayPrompt
+                      ? 'bg-emerald-500 border-emerald-400'
+                      : 'bg-gray-300 border-gray-400'
+                  }`}
+                >
+                  <div
+                    className={`w-7 h-7 rounded-full bg-white shadow-md transition-transform flex items-center justify-center font-bold text-[10px] text-gray-900 ${
+                      waAntiSpam.enableTwoWayPrompt ? 'translate-x-7' : 'translate-x-0'
+                    }`}
+                  >
+                    {waAntiSpam.enableTwoWayPrompt ? 'ON' : 'OFF'}
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-4 border-t border-gray-100 text-xs">
+              {antiSpamFeedback ? (
+                <div className={`text-xs font-semibold flex items-center gap-1.5 ${antiSpamFeedback.success ? 'text-emerald-700' : 'text-rose-700'}`}>
+                  {antiSpamFeedback.success ? <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" /> : <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />}
+                  <span>{antiSpamFeedback.message}</span>
+                </div>
+              ) : (
+                <span className="text-[11px] text-gray-500">
+                  Aktif bersama {templates.length || INITIAL_TEMPLATES.length} variasi template pesan.
+                </span>
+              )}
+
+              <button
+                type="button"
+                onClick={() => handleSaveAntiSpamCard(waAntiSpam)}
+                disabled={isSavingAntiSpam}
+                className="ml-auto px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold text-xs shadow-sm flex items-center justify-center gap-2 active:scale-95 transition shrink-0"
+              >
+                <Save className="w-4 h-4" />
+                <span>{isSavingAntiSpam ? 'Menyimpan...' : 'Simpan Anti-Spam'}</span>
               </button>
             </div>
           </div>

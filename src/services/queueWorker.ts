@@ -1,6 +1,7 @@
 import { supabaseService } from './supabaseClient';
 import { sidobeService } from './sidobeService';
-import { WorkerState, WaQueueItem } from '../types';
+import { settingsService } from './settingsService';
+import { WorkerState, WaQueueItem, WorkerDelayMode } from '../types';
 
 export interface WorkerLogEntry {
   id: string;
@@ -11,27 +12,57 @@ export interface WorkerLogEntry {
 
 type WorkerListener = (state: WorkerState, logs: WorkerLogEntry[]) => void;
 
-class QueueWorkerService {
-  private state: WorkerState = {
-    isRunning: true,
-    isPaused: false,
-    currentProcessingId: null,
-    countdownSeconds: 0,
-    totalSent: 0,
-    totalFailed: 0,
-    lastRunTimestamp: null,
-    lastLog: 'Worker siap dijalankan.',
-  };
+function randomIntInclusive(min: number, max: number): number {
+  const safeMin = Math.ceil(Math.min(min, max));
+  const safeMax = Math.floor(Math.max(min, max));
+  return Math.floor(Math.random() * (safeMax - safeMin + 1)) + safeMin;
+}
 
+function formatDurationHuman(totalSeconds: number): string {
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  if (mins <= 0) return `${secs} detik`;
+  if (secs === 0) return `${mins} menit`;
+  return `${mins} menit ${secs} detik`;
+}
+
+class QueueWorkerService {
+  private state: WorkerState;
   private logs: WorkerLogEntry[] = [];
   private listeners: WorkerListener[] = [];
-  private loopTimeoutId: any = null;
-  private countdownIntervalId: any = null;
+  private loopTimeoutId: ReturnType<typeof setTimeout> | null = null;
+  private countdownIntervalId: ReturnType<typeof setInterval> | null = null;
+  private activeDelayCancel: (() => void) | null = null;
   private isProcessingStep: boolean = false;
+  private isResumingDelay: boolean = false;
 
   constructor() {
-    this.addLog('info', 'Sistem Antrean Anti-Spam (Worker 15 Detik) diinisialisasi.');
-    // Start automatically when initialized
+    const antiSpam = settingsService.getSettings().waAntiSpam;
+    const initialTarget = randomIntInclusive(
+      antiSpam.cooldownBatchMin,
+      antiSpam.cooldownBatchMax
+    );
+
+    this.state = {
+      isRunning: true,
+      isPaused: false,
+      currentProcessingId: null,
+      countdownSeconds: 0,
+      currentDelayTotalSeconds: 0,
+      delayMode: 'idle',
+      batchProcessedCount: 0,
+      nextCooldownTarget: initialTarget,
+      cooldownCount: 0,
+      totalSent: 0,
+      totalFailed: 0,
+      lastRunTimestamp: null,
+      lastLog: 'Worker siap dijalankan.',
+    };
+
+    this.addLog(
+      'info',
+      `Sistem Antrean Anti-Spam diinisialisasi (Random Jitter ${antiSpam.jitterMinSeconds}–${antiSpam.jitterMaxSeconds}d, Batch Cooldown 2–3m / ${initialTarget} pesan).`
+    );
     this.start();
   }
 
@@ -72,6 +103,22 @@ class QueueWorkerService {
     this.notify();
   }
 
+  private clearTimers() {
+    if (this.loopTimeoutId) {
+      clearTimeout(this.loopTimeoutId);
+      this.loopTimeoutId = null;
+    }
+    if (this.countdownIntervalId) {
+      clearInterval(this.countdownIntervalId);
+      this.countdownIntervalId = null;
+    }
+    if (this.activeDelayCancel) {
+      const cancel = this.activeDelayCancel;
+      this.activeDelayCancel = null;
+      cancel();
+    }
+  }
+
   public start() {
     if (!this.state.isRunning) {
       this.state.isRunning = true;
@@ -83,22 +130,30 @@ class QueueWorkerService {
 
   public pause() {
     this.state.isPaused = true;
-    if (this.countdownIntervalId) {
-      clearInterval(this.countdownIntervalId);
-      this.countdownIntervalId = null;
-    }
-    if (this.loopTimeoutId) {
-      clearTimeout(this.loopTimeoutId);
-      this.loopTimeoutId = null;
-    }
+    this.isResumingDelay = false;
+    this.clearTimers();
     this.addLog('warning', 'Worker dijeda (Paused) oleh administrator.');
     this.notify();
   }
 
   public resume() {
+    if (!this.state.isPaused && this.state.isRunning) {
+      return;
+    }
     this.state.isPaused = false;
+    this.state.isRunning = true;
     this.addLog('info', 'Worker dilanjutkan (Resumed).');
-    this.scheduleNextStep(200);
+
+    if (
+      this.state.countdownSeconds > 0 &&
+      this.state.delayMode !== 'idle' &&
+      !this.isProcessingStep &&
+      !this.isResumingDelay
+    ) {
+      void this.resumeRemainingCountdown();
+    } else {
+      this.scheduleNextStep(200);
+    }
   }
 
   public togglePause() {
@@ -109,23 +164,61 @@ class QueueWorkerService {
     }
   }
 
+  private async resumeRemainingCountdown() {
+    const mode = this.state.delayMode;
+    if (mode === 'idle') {
+      this.scheduleNextStep(150);
+      return;
+    }
+
+    this.isResumingDelay = true;
+    const remaining = this.state.countdownSeconds;
+    const total = this.state.currentDelayTotalSeconds || remaining;
+
+    const completed = await this.runCountdown(remaining, mode, total);
+    this.isResumingDelay = false;
+
+    if (!completed || this.state.isPaused || !this.state.isRunning) {
+      return;
+    }
+
+    if (mode === 'cooldown') {
+      this.completeCooldownCycle();
+    }
+    this.scheduleNextStep(150);
+  }
+
   private scheduleNextStep(delayMs: number) {
     if (this.loopTimeoutId) clearTimeout(this.loopTimeoutId);
+    if (!this.state.isRunning || this.state.isPaused) return;
     this.loopTimeoutId = setTimeout(() => {
-      this.processNextItem();
+      void this.processNextItem();
     }, delayMs);
   }
 
+  private completeCooldownCycle() {
+    const antiSpam = settingsService.getSettings().waAntiSpam;
+    this.state.batchProcessedCount = 0;
+    this.state.nextCooldownTarget = randomIntInclusive(
+      antiSpam.cooldownBatchMin,
+      antiSpam.cooldownBatchMax
+    );
+    this.addLog(
+      'info',
+      `[Cooldown Selesai] Siap melanjutkan gelombang baru (target istirahat berikutnya setelah ${this.state.nextCooldownTarget} pesan terkirim).`
+    );
+  }
+
   /**
-   * Logika Utama Worker:
-   * 1. Ambil 1 baris antrean status 'pending' dari Supabase
-   * 2. Ubah status menjadi 'processing'
-   * 3. Tembak API Sidobe
-   * 4. Ubah status menjadi 'sent' atau 'failed'
-   * 5. WAJIB delay 15 detik (Anti-Spam) sebelum item berikutnya
+   * Logika Utama Worker Anti-Spam:
+   * 1. Ambil 1 baris antrean status 'pending' tertua dari Supabase
+   * 2. Ubah status menjadi 'processing' agar tidak diambil ulang
+   * 3. Kirim pesan via Sidobe WA Gateway
+   * 4. Ubah status menjadi 'sent' atau 'failed' (pesan gagal tetap aman di DB untuk retry)
+   * 5. Terapkan Random Jitter (15–35 detik) atau Batch Cooldown (2–3 menit setiap 20–25 pesan terkirim)
    */
   private async processNextItem() {
-    if (!this.state.isRunning || this.state.isPaused || this.isProcessingStep) {
+    if (!this.state.isRunning || this.state.isPaused || this.isProcessingStep || this.isResumingDelay) {
       return;
     }
 
@@ -138,6 +231,8 @@ class QueueWorkerService {
         // Antrean sedang kosong, jadwalkan polling ulang setelah 4 detik
         this.state.currentProcessingId = null;
         this.state.countdownSeconds = 0;
+        this.state.currentDelayTotalSeconds = 0;
+        this.state.delayMode = 'idle';
         this.notify();
         this.isProcessingStep = false;
         this.scheduleNextStep(4000);
@@ -146,11 +241,14 @@ class QueueWorkerService {
 
       // 2. Baris pending ditemukan -> tandai 'processing'
       this.state.currentProcessingId = pendingItem.id;
+      this.state.delayMode = 'idle';
+      this.state.countdownSeconds = 0;
+      this.state.currentDelayTotalSeconds = 0;
       this.state.lastRunTimestamp = new Date().toISOString();
       await supabaseService.updateQueueStatus(pendingItem.id, 'processing');
       this.addLog(
         'info',
-        `[Memproses] Mengirim pesan ke ${pendingItem.no_wa_tujuan} (${pendingItem.student_name || 'Siswa'})...`
+        `[Memproses] Mengirim pesan ke ${pendingItem.no_wa_tujuan} (${pendingItem.student_name || 'Wali Siswa'})...`
       );
 
       // 3. Eksekusi pengiriman via Sidobe WA Gateway
@@ -159,16 +257,19 @@ class QueueWorkerService {
         pendingItem.isi_pesan
       );
 
+      let wasSentSuccess = false;
       if (result.success) {
-        // 4a. Update status ke 'sent'
+        // 4a. Update status ke 'sent' sebelum masuk jeda agar tidak tergandakan
         await supabaseService.updateQueueStatus(pendingItem.id, 'sent');
         this.state.totalSent += 1;
+        this.state.batchProcessedCount += 1;
+        wasSentSuccess = true;
         this.addLog(
           'success',
-          `[Berhasil] WhatsApp terkirim ke ${pendingItem.no_wa_tujuan}. Gateway: ${result.data?.gateway || 'Sidobe'}`
+          `[Berhasil] WhatsApp terkirim ke ${pendingItem.no_wa_tujuan} (Gelombang ${this.state.batchProcessedCount}/${this.state.nextCooldownTarget}). Gateway: ${result.data?.gateway || 'Sidobe'}`
         );
       } else {
-        // 4b. Update status ke 'failed'
+        // 4b. Update status ke 'failed' agar aman tercatat untuk mekanisme retry
         const errorMsg = result.error || 'Gagal mengirim pesan via Sidobe';
         await supabaseService.updateQueueStatus(pendingItem.id, 'failed', errorMsg);
         this.state.totalFailed += 1;
@@ -178,14 +279,61 @@ class QueueWorkerService {
       this.state.currentProcessingId = null;
       this.isProcessingStep = false;
 
-      // 5. ATURAN ANTI-SPAM: WAJIB DELAY 15 DETIK
-      await this.runAntiSpamDelay(15);
+      if (!this.state.isRunning || this.state.isPaused) {
+        return;
+      }
+
+      // 5. ATURAN ANTI-SPAM: Batch Cooldown (2–3 menit setiap 20–25 pesan berhasil) atau Random Jitter (15–35 detik)
+      const antiSpam = settingsService.getSettings().waAntiSpam;
+
+      if (wasSentSuccess && this.state.batchProcessedCount >= this.state.nextCooldownTarget) {
+        const cooldownSeconds = randomIntInclusive(
+          antiSpam.cooldownMinSeconds,
+          antiSpam.cooldownMaxSeconds
+        );
+        this.state.cooldownCount += 1;
+        this.addLog(
+          'warning',
+          `[Batch Cooldown #${this.state.cooldownCount}] ${this.state.batchProcessedCount} pesan berhasil terkirim pada gelombang ini. Istirahat otomatis ${formatDurationHuman(cooldownSeconds)} (${cooldownSeconds}d) untuk menjaga reputasi nomor...`
+        );
+
+        const completedCooldown = await this.runCountdown(
+          cooldownSeconds,
+          'cooldown',
+          cooldownSeconds
+        );
+        if (!completedCooldown || this.state.isPaused || !this.state.isRunning) {
+          return;
+        }
+        this.completeCooldownCycle();
+      } else {
+        const jitterSeconds = randomIntInclusive(
+          antiSpam.jitterMinSeconds,
+          antiSpam.jitterMaxSeconds
+        );
+        this.addLog(
+          'info',
+          `[Random Jitter] Menunggu jeda acak ${jitterSeconds} detik (rentang ${antiSpam.jitterMinSeconds}–${antiSpam.jitterMaxSeconds}d) sebelum antrean berikutnya...`
+        );
+
+        const completedJitter = await this.runCountdown(
+          jitterSeconds,
+          'jitter',
+          jitterSeconds
+        );
+        if (!completedJitter || this.state.isPaused || !this.state.isRunning) {
+          return;
+        }
+      }
 
       // Lanjut ke antrean berikutnya
-      this.scheduleNextStep(100);
+      this.scheduleNextStep(150);
     } catch (err: unknown) {
       this.isProcessingStep = false;
       this.state.currentProcessingId = null;
+      this.state.delayMode = 'idle';
+      this.state.countdownSeconds = 0;
+      this.state.currentDelayTotalSeconds = 0;
       const msg = err instanceof Error ? err.message : String(err);
       this.addLog('error', `[Worker Error] ${msg}`);
       this.scheduleNextStep(5000);
@@ -193,42 +341,83 @@ class QueueWorkerService {
   }
 
   /**
-   * Menjalankan hitung mundur jeda 15 detik anti-spam
+   * Menjalankan hitung mundur jeda acak (jitter) maupun istirahat berkala (cooldown)
+   * Mengembalikan true jika selesai normal, atau false jika dijeda/dibatalkan.
    */
-  private runAntiSpamDelay(seconds: number): Promise<void> {
+  private runCountdown(
+    seconds: number,
+    mode: Exclude<WorkerDelayMode, 'idle'>,
+    totalSeconds: number = seconds
+  ): Promise<boolean> {
+    if (seconds <= 0) {
+      this.state.countdownSeconds = 0;
+      this.state.currentDelayTotalSeconds = 0;
+      this.state.delayMode = 'idle';
+      this.notify();
+      return Promise.resolve(true);
+    }
+
     return new Promise((resolve) => {
+      if (this.countdownIntervalId) {
+        clearInterval(this.countdownIntervalId);
+        this.countdownIntervalId = null;
+      }
+      if (this.activeDelayCancel) {
+        this.activeDelayCancel();
+        this.activeDelayCancel = null;
+      }
+
+      let settled = false;
       this.state.countdownSeconds = seconds;
-      this.addLog(
-        'info',
-        `[Anti-Spam Delay] Menunggu jeda wajib ${seconds} detik sebelum antrean berikutnya...`
-      );
+      this.state.currentDelayTotalSeconds = Math.max(seconds, totalSeconds);
+      this.state.delayMode = mode;
       this.notify();
 
-      if (this.countdownIntervalId) clearInterval(this.countdownIntervalId);
+      this.activeDelayCancel = () => {
+        if (settled) return;
+        settled = true;
+        if (this.countdownIntervalId) {
+          clearInterval(this.countdownIntervalId);
+          this.countdownIntervalId = null;
+        }
+        resolve(false);
+      };
 
       this.countdownIntervalId = setInterval(() => {
-        if (this.state.isPaused) {
-          // Tetap tahan jika worker dijeda
+        if (settled || this.state.isPaused || !this.state.isRunning) {
           return;
         }
 
-        this.state.countdownSeconds -= 1;
+        this.state.countdownSeconds = Math.max(0, this.state.countdownSeconds - 1);
         this.notify();
 
         if (this.state.countdownSeconds <= 0) {
-          clearInterval(this.countdownIntervalId);
-          this.countdownIntervalId = null;
+          settled = true;
+          if (this.countdownIntervalId) {
+            clearInterval(this.countdownIntervalId);
+            this.countdownIntervalId = null;
+          }
+          this.activeDelayCancel = null;
           this.state.countdownSeconds = 0;
+          this.state.currentDelayTotalSeconds = 0;
+          this.state.delayMode = 'idle';
           this.notify();
-          resolve();
+          resolve(true);
         }
       }, 1000);
     });
   }
 
   public resetStats() {
+    const antiSpam = settingsService.getSettings().waAntiSpam;
     this.state.totalSent = 0;
     this.state.totalFailed = 0;
+    this.state.cooldownCount = 0;
+    this.state.batchProcessedCount = 0;
+    this.state.nextCooldownTarget = randomIntInclusive(
+      antiSpam.cooldownBatchMin,
+      antiSpam.cooldownBatchMax
+    );
     this.notify();
   }
 }
