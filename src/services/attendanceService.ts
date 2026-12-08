@@ -668,26 +668,27 @@ export class AttendanceService {
    * apabila tabel belum tersedia di Supabase.
    */
   public static async getLeaveRequestsSafe(
-    studentIdOrStudent?: string | any
+    studentIdOrStudent?: string | any,
+    forceRefresh: boolean = false
   ): Promise<LeaveRequest[]> {
     if (supabaseService.isLeaveRequestsTableMissing()) {
       return [];
     }
     try {
-      return await supabaseService.getLeaveRequests(studentIdOrStudent);
+      return await supabaseService.getLeaveRequests(studentIdOrStudent, forceRefresh);
     } catch {
       return [];
     }
   }
 
   /**
-   * Memulai polling aman untuk tabel leave_requests.
-   * Jika tabel mengembalikan 404 / 42P01 / PGRST205, interval langsung dihentikan otomatis
-   * pada sesi ini dan callback menerima [] tanpa error berulang.
+   * Memulai polling aman untuk tabel leave_requests dengan interval hemat request (default 15 detik).
+   * Otomatis berhenti jika tabel belum tersedia (404 / 42P01 / PGRST205) dan menjeda request
+   * ketika tab/halaman sedang tidak terlihat (document.hidden).
    */
   public static startLeaveRequestsPolling(
     onData: (requests: LeaveRequest[]) => void,
-    intervalMs: number = 5000,
+    intervalMs: number = 15000,
     studentIdOrStudent?: string | any
   ): () => void {
     let isDisposed = false;
@@ -700,8 +701,9 @@ export class AttendanceService {
       }
     };
 
-    const runFetch = async () => {
+    const runFetch = async (forceRefresh: boolean = false) => {
       if (isDisposed) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
 
       if (supabaseService.isLeaveRequestsTableMissing()) {
         stopPolling();
@@ -709,7 +711,7 @@ export class AttendanceService {
         return;
       }
 
-      const list = await AttendanceService.getLeaveRequestsSafe(studentIdOrStudent);
+      const list = await AttendanceService.getLeaveRequestsSafe(studentIdOrStudent, forceRefresh);
       if (isDisposed) return;
 
       if (supabaseService.isLeaveRequestsTableMissing()) {
@@ -721,17 +723,42 @@ export class AttendanceService {
       onData(list);
     };
 
-    void runFetch();
-
-    if (!supabaseService.isLeaveRequestsTableMissing()) {
+    const startTimer = () => {
+      stopPolling();
+      if (isDisposed || supabaseService.isLeaveRequestsTableMissing()) return;
       pollTimer = setInterval(() => {
-        void runFetch();
+        if (typeof document !== 'undefined' && document.hidden) {
+          return;
+        }
+        void runFetch(false);
       }, intervalMs);
+    };
+
+    const handleVisibilityChange = () => {
+      if (isDisposed) return;
+      if (typeof document !== 'undefined' && document.hidden) {
+        stopPolling();
+      } else if (!supabaseService.isLeaveRequestsTableMissing()) {
+        void runFetch(false);
+        startTimer();
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
+    if (typeof document === 'undefined' || !document.hidden) {
+      void runFetch(false);
+      startTimer();
     }
 
     return () => {
       isDisposed = true;
       stopPolling();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
     };
   }
 }

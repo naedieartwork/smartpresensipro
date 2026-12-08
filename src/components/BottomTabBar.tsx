@@ -19,8 +19,9 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
 }) => {
   const [unreadLeaveCount, setUnreadLeaveCount] = useState<number>(0);
 
-  const fetchLeaveRequests = useCallback(async () => {
-    const reqs = await AttendanceService.getLeaveRequestsSafe();
+  const fetchLeaveRequests = useCallback(async (forceRefresh = false) => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    const reqs = await AttendanceService.getLeaveRequestsSafe(undefined, forceRefresh);
     const pendingCount = reqs.filter((r) => r.status === 'pending').length;
     setUnreadLeaveCount(pendingCount);
   }, []);
@@ -29,7 +30,7 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
     const stopPolling = AttendanceService.startLeaveRequestsPolling((reqs) => {
       const pendingCount = reqs.filter((r) => r.status === 'pending').length;
       setUnreadLeaveCount(pendingCount);
-    }, 5000);
+    }, 15000);
 
     const supabase = supabaseService.getClient();
     const channel = supabase
@@ -38,41 +39,45 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'leave_requests' },
         (_payload) => {
-          fetchLeaveRequests();
+          void fetchLeaveRequests(true);
         }
       )
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'leave_requests' },
         (_payload) => {
-          fetchLeaveRequests();
+          void fetchLeaveRequests(true);
         }
       )
       .on(
         'postgres_changes',
         { event: 'DELETE', schema: 'public', table: 'leave_requests' },
         (_payload) => {
-          fetchLeaveRequests();
+          void fetchLeaveRequests(true);
         }
       )
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'app_settings' },
         (_payload) => {
-          fetchLeaveRequests();
+          void fetchLeaveRequests(true);
         }
       )
       .subscribe();
 
-    window.addEventListener('leave_requests_updated', fetchLeaveRequests);
-    window.addEventListener('storage', fetchLeaveRequests);
+    const handleLocalUpdate = () => {
+      void fetchLeaveRequests(false);
+    };
+
+    window.addEventListener('leave_requests_updated', handleLocalUpdate);
+    window.addEventListener('storage', handleLocalUpdate);
 
     let bc: BroadcastChannel | null = null;
     if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
       try {
         bc = new BroadcastChannel('smart_presensi_leave_requests_channel');
         bc.onmessage = () => {
-          fetchLeaveRequests();
+          void fetchLeaveRequests(true);
         };
       } catch {
         bc = null;
@@ -82,8 +87,8 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
     return () => {
       stopPolling();
       supabase.removeChannel(channel);
-      window.removeEventListener('leave_requests_updated', fetchLeaveRequests);
-      window.removeEventListener('storage', fetchLeaveRequests);
+      window.removeEventListener('leave_requests_updated', handleLocalUpdate);
+      window.removeEventListener('storage', handleLocalUpdate);
       if (bc) {
         bc.close();
       }

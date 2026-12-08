@@ -27,6 +27,7 @@ function formatDurationHuman(totalSeconds: number): string {
 }
 
 const MAX_CONSECUTIVE_FAILURES = 3;
+const IDLE_QUEUE_POLL_INTERVAL_MS = 12000;
 
 class QueueWorkerService {
   private state: WorkerState;
@@ -69,7 +70,41 @@ class QueueWorkerService {
       'info',
       `Sistem Antrean Anti-Spam diinisialisasi (Validasi Nomor WA, Typing 2–4d, Random Jitter ${antiSpam.jitterMinSeconds}–${antiSpam.jitterMaxSeconds}d, Batch Cooldown 2–3m / ${initialTarget} pesan, Circuit Breaker ${MAX_CONSECUTIVE_FAILURES}x error).`
     );
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) {
+          this.wakeUpIfIdle(300);
+        } else if (this.state.delayMode === 'idle' && !this.isProcessingStep && this.loopTimeoutId) {
+          clearTimeout(this.loopTimeoutId);
+          this.loopTimeoutId = null;
+        }
+      });
+    }
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('wa_queue_enqueued', () => {
+        this.wakeUpIfIdle(250);
+      });
+    }
+
     this.start();
+  }
+
+  public wakeUpIfIdle(delayMs: number = 250) {
+    if (
+      !this.state.isRunning ||
+      this.state.isPaused ||
+      this.isProcessingStep ||
+      this.isResumingDelay ||
+      this.state.delayMode !== 'idle'
+    ) {
+      return;
+    }
+    if (typeof document !== 'undefined' && document.hidden) {
+      return;
+    }
+    this.scheduleNextStep(delayMs);
   }
 
   public subscribe(listener: WorkerListener): () => void {
@@ -232,8 +267,14 @@ class QueueWorkerService {
   }
 
   private scheduleNextStep(delayMs: number) {
-    if (this.loopTimeoutId) clearTimeout(this.loopTimeoutId);
+    if (this.loopTimeoutId) {
+      clearTimeout(this.loopTimeoutId);
+      this.loopTimeoutId = null;
+    }
     if (!this.state.isRunning || this.state.isPaused) return;
+    if (typeof document !== 'undefined' && document.hidden && this.state.delayMode === 'idle') {
+      return;
+    }
     this.loopTimeoutId = setTimeout(() => {
       void this.processNextItem();
     }, delayMs);
@@ -267,6 +308,10 @@ class QueueWorkerService {
       return;
     }
 
+    if (typeof document !== 'undefined' && document.hidden && this.state.delayMode === 'idle') {
+      return;
+    }
+
     this.isProcessingStep = true;
     try {
       // 1. Cari 1 baris antrean tertua dengan status 'pending'
@@ -280,7 +325,7 @@ class QueueWorkerService {
         this.state.delayMode = 'idle';
         this.notify();
         this.isProcessingStep = false;
-        this.scheduleNextStep(4000);
+        this.scheduleNextStep(IDLE_QUEUE_POLL_INTERVAL_MS);
         return;
       }
 

@@ -56,7 +56,14 @@ export const QueueWorkerDashboard: React.FC = () => {
   );
   const [isUpdatingTwoWay, setIsUpdatingTwoWay] = useState<boolean>(false);
 
+  const refreshQueueOnly = async () => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    const items = await supabaseService.getQueue();
+    setQueue(items);
+  };
+
   const refreshQueue = async () => {
+    if (typeof document !== 'undefined' && document.hidden) return;
     const [items, studentData, rombelData] = await Promise.all([
       supabaseService.getQueue(),
       supabaseService.getStudents(),
@@ -69,26 +76,58 @@ export const QueueWorkerDashboard: React.FC = () => {
 
   useEffect(() => {
     let lastSig = '';
+    let lastQueueFetchAt = 0;
+
+    const triggerQueueOnlyThrottled = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const now = Date.now();
+      if (now - lastQueueFetchAt < 1500) return;
+      lastQueueFetchAt = now;
+      void refreshQueueOnly();
+    };
+
     const unsubWorker = queueWorker.subscribe((state, logList) => {
       setWorkerState(state);
       setLogs(logList);
-      const nextSig = `${state.currentProcessingId || ''}|${state.totalSent}|${state.totalFailed}|${state.delayMode}|${state.isPaused}|${state.isAutoPaused}|${state.consecutiveFailures}`;
+      const nextSig = `${state.currentProcessingId || ''}|${state.totalSent}|${state.totalFailed}|${state.isPaused}|${state.isAutoPaused}|${state.consecutiveFailures}`;
       if (nextSig !== lastSig) {
         lastSig = nextSig;
-        void refreshQueue();
+        triggerQueueOnlyThrottled();
       }
     });
 
-    const unsubSupabase = supabaseService.subscribe(refreshQueue);
+    const unsubSupabase = supabaseService.subscribe(() => {
+      void refreshQueue();
+    });
     const unsubSettings = settingsService.subscribe(() => {
       setWaAntiSpam(settingsService.getSettings().waAntiSpam);
     });
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        lastQueueFetchAt = Date.now();
+        void refreshQueueOnly();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
+    const periodicRefreshTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      triggerQueueOnlyThrottled();
+    }, 15000);
+
     void refreshQueue();
 
     return () => {
       unsubWorker();
       unsubSupabase();
       unsubSettings();
+      clearInterval(periodicRefreshTimer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
     };
   }, []);
 

@@ -66,6 +66,8 @@ class SupabaseService {
   private leaveRequestsTableMissing = false;
   private leaveRequestsMissingLogged = false;
   private inFlightLeaveRequestsQuery: Promise<{ data: LeaveRequest[] | null; missing: boolean }> | null = null;
+  private lastLeaveRequestsFetchedAt = 0;
+  private cachedCleanLeaveRequests: LeaveRequest[] | null = null;
 
   constructor() {
     let supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://xtxornooatucohbtcivp.supabase.co';
@@ -123,6 +125,8 @@ class SupabaseService {
       this.leaveRequestsTableMissing = false;
       this.leaveRequestsMissingLogged = false;
       this.inFlightLeaveRequestsQuery = null;
+      this.lastLeaveRequestsFetchedAt = 0;
+      this.cachedCleanLeaveRequests = null;
       this.notify();
       return true;
     }
@@ -1315,23 +1319,41 @@ class SupabaseService {
   }
 
   // ==================== WA QUEUE ====================
+  private getQueueSortTimestamp(item: any): number {
+    const raw = item?.created_at || item?.waktu || item?.sent_at;
+    if (!raw) return 0;
+    const ms = new Date(raw).getTime();
+    return Number.isFinite(ms) ? ms : 0;
+  }
+
   public async getQueue(): Promise<WaQueueItem[]> {
     try {
       const { data, error } = await this.client
         .from('wa_queue')
         .select('*')
-        .order('created_at', { ascending: false })
         .limit(100);
-      if (!error && data) {
-        return data.map((item: any) => ({
-          id: item.id,
-          no_wa_tujuan: item.no_wa_tujuan,
-          isi_pesan: item.pesan || item.isi_pesan || '',
-          status: item.status,
-          created_at: item.created_at,
-          sent_at: item.sent_at,
-          error_message: item.error_message,
-        }));
+
+      if (error) {
+        console.warn('Error getting queue from Supabase:', error.message);
+        return [];
+      }
+
+      if (Array.isArray(data)) {
+        return data
+          .map((item: any) => ({
+            id: item.id,
+            no_wa_tujuan: item.no_wa_tujuan,
+            isi_pesan: item.pesan || item.isi_pesan || '',
+            status: item.status,
+            created_at: item.created_at || item.waktu || item.sent_at || new Date().toISOString(),
+            sent_at: item.sent_at,
+            error_message: item.error_message,
+          }))
+          .sort((a, b) => {
+            const diff = this.getQueueSortTimestamp(b) - this.getQueueSortTimestamp(a);
+            if (diff !== 0) return diff;
+            return String(b.id).localeCompare(String(a.id));
+          });
       }
     } catch (err) {
       console.error('Error getting queue from Supabase:', err);
@@ -1365,6 +1387,9 @@ class SupabaseService {
         throw new Error(error.message);
       }
 
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('wa_queue_enqueued'));
+      }
       this.notify();
       return data as WaQueueItem;
     } catch (err: any) {
@@ -1379,18 +1404,29 @@ class SupabaseService {
         .from('wa_queue')
         .select('*')
         .eq('status', 'pending')
-        .order('created_at', { ascending: true })
-        .limit(1)
-        .maybeSingle();
-      if (!error && data) {
+        .limit(50);
+
+      if (error) {
+        console.warn('Error fetching pending queue from Supabase:', error.message);
+        return null;
+      }
+
+      if (Array.isArray(data) && data.length > 0) {
+        const sorted = [...data].sort((a, b) => {
+          const diff = this.getQueueSortTimestamp(a) - this.getQueueSortTimestamp(b);
+          if (diff !== 0) return diff;
+          return String(a.id).localeCompare(String(b.id));
+        });
+        const oldest = sorted[0];
         return {
-          id: data.id,
-          no_wa_tujuan: data.no_wa_tujuan,
-          isi_pesan: data.pesan || data.isi_pesan || '',
-          status: data.status,
-          created_at: data.created_at,
-          sent_at: data.sent_at,
-          error_message: data.error_message,
+          id: oldest.id,
+          no_wa_tujuan: oldest.no_wa_tujuan,
+          isi_pesan: oldest.pesan || oldest.isi_pesan || '',
+          status: oldest.status,
+          created_at:
+            oldest.created_at || oldest.waktu || oldest.sent_at || new Date().toISOString(),
+          sent_at: oldest.sent_at,
+          error_message: oldest.error_message,
         };
       }
     } catch (err) {
@@ -2079,12 +2115,24 @@ class SupabaseService {
       await this.hydrateMetadataMapsFromCloud();
       const { data, error } = await this.client
         .from('app_users')
-        .select('*')
-        .order('is_master', { ascending: false })
-        .order('created_at', { ascending: true });
+        .select('*');
 
-      if (!error && Array.isArray(data)) {
-        return data.map((item: any) => this.mapAppUserRow(item));
+      if (error) {
+        console.warn('Error fetching app users from Supabase:', error.message);
+        return [];
+      }
+
+      if (Array.isArray(data)) {
+        return data
+          .map((item: any) => this.mapAppUserRow(item))
+          .sort((a, b) => {
+            const masterDiff = Number(Boolean(b.is_master)) - Number(Boolean(a.is_master));
+            if (masterDiff !== 0) return masterDiff;
+            const timeA = a.created_at ? new Date(a.created_at).getTime() : 0;
+            const timeB = b.created_at ? new Date(b.created_at).getTime() : 0;
+            if (timeA !== timeB) return timeA - timeB;
+            return String(a.username || '').localeCompare(String(b.username || ''));
+          });
       }
     } catch (err) {
       console.error('Error fetching app users from Supabase:', err);
@@ -2360,7 +2408,7 @@ class SupabaseService {
       // Proteksi lapis kedua di sisi service agar akun Master Owner tidak bisa dihapus
       const { data: targetUser } = await this.client
         .from('app_users')
-        .select('username, is_master')
+        .select('*')
         .eq('id', id)
         .maybeSingle();
 
@@ -2387,30 +2435,34 @@ class SupabaseService {
     try {
       const { data, error } = await this.client
         .from('announcements')
-        .select('*')
-        .order('is_pinned', { ascending: false })
-        .order('created_at', { ascending: false });
+        .select('*');
 
       if (error) {
-        console.error('Error fetching announcements from Supabase:', error);
+        console.warn('Error fetching announcements from Supabase:', error.message);
         return [];
       }
 
       if (Array.isArray(data)) {
-        return data.map((item: any) => ({
-          id: String(item.id),
-          judul: String(item.judul || ''),
-          isi: String(item.isi || ''),
-          kategori: (item.kategori || 'Akademik') as AnnouncementCategory,
-          target_rombel: String(item.target_rombel || 'Semua Kelas'),
-          tanggal: String(
-            item.tanggal ||
-              (item.created_at ? String(item.created_at).slice(0, 10) : new Date().toISOString().slice(0, 10))
-          ),
-          is_pinned: Boolean(item.is_pinned),
-          broadcast_wa: Boolean(item.broadcast_wa),
-          created_at: item.created_at || new Date().toISOString(),
-        }));
+        return data
+          .map((item: any) => ({
+            id: String(item.id),
+            judul: String(item.judul || ''),
+            isi: String(item.isi || ''),
+            kategori: (item.kategori || 'Akademik') as AnnouncementCategory,
+            target_rombel: String(item.target_rombel || 'Semua Kelas'),
+            tanggal: String(
+              item.tanggal ||
+                (item.created_at ? String(item.created_at).slice(0, 10) : new Date().toISOString().slice(0, 10))
+            ),
+            is_pinned: Boolean(item.is_pinned),
+            broadcast_wa: Boolean(item.broadcast_wa),
+            created_at: item.created_at || item.tanggal || new Date().toISOString(),
+          }))
+          .sort((a, b) => {
+            const pinnedDiff = Number(Boolean(b.is_pinned)) - Number(Boolean(a.is_pinned));
+            if (pinnedDiff !== 0) return pinnedDiff;
+            return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+          });
       }
     } catch (err) {
       console.error('Error fetching announcements from Supabase:', err);
@@ -2692,24 +2744,39 @@ class SupabaseService {
       this.client.from('app_settings').select('*'),
       this.client.from('rombel').select('*').order('nama_kelas', { ascending: true }),
       this.client.from('students').select('*').order('nama', { ascending: true }),
-      this.client.from('app_users').select('*').order('created_at', { ascending: true }),
+      this.client.from('app_users').select('*'),
       this.client.from('message_templates').select('*'),
-      this.client.from('announcements').select('*').order('created_at', { ascending: false }),
+      this.client.from('announcements').select('*'),
       includeAttendanceLogs
         ? this.client.from('attendance_log').select('*').order('waktu', { ascending: false })
         : Promise.resolve({ data: [], error: null }),
     ]);
 
+    const sortedUsers = Array.isArray(usersRes.data)
+      ? [...usersRes.data].sort(
+          (a: any, b: any) =>
+            new Date(a?.created_at || 0).getTime() - new Date(b?.created_at || 0).getTime()
+        )
+      : [];
+
+    const sortedAnnouncements = Array.isArray(announcementsRes.data)
+      ? [...announcementsRes.data].sort(
+          (a: any, b: any) =>
+            new Date(b?.created_at || b?.tanggal || 0).getTime() -
+            new Date(a?.created_at || a?.tanggal || 0).getTime()
+        )
+      : [];
+
     return {
       app_settings: Array.isArray(settingsRes.data) ? settingsRes.data : [],
       rombel: Array.isArray(rombelRes.data) ? rombelRes.data : [],
       students: Array.isArray(studentsRes.data) ? studentsRes.data : [],
-      app_users: Array.isArray(usersRes.data) ? usersRes.data : [],
+      app_users: sortedUsers,
       message_templates:
         Array.isArray(templatesRes.data) && templatesRes.data.length > 0
           ? templatesRes.data
           : this.getLocalCachedTemplates(),
-      announcements: Array.isArray(announcementsRes.data) ? announcementsRes.data : [],
+      announcements: sortedAnnouncements,
       attendance_log: Array.isArray(attendanceRes.data) ? attendanceRes.data : [],
     };
   }
@@ -3195,49 +3262,16 @@ class SupabaseService {
         };
       };
 
-      // Query utama dengan join ke tabel students sesuai spesifikasi:
-      // await supabase.from('student_points').select('*, students(nama, nis, rombel_id)').order('created_at', { ascending: false })
+      // Query aman tanpa join kolom opsional dan tanpa .order('created_at') agar tidak memicu HTTP 400
       let query = this.client
         .from('student_points')
-        .select('*, students(nama, nis, rombel_id)')
-        .order('created_at', { ascending: false });
+        .select('*');
 
       if (studentId) {
         query = query.eq('student_id', studentId);
       }
 
-      let { data, error } = await query;
-
-      // Apabila kolom di tabel students bernama 'nisn' (bukan 'nis'), lakukan fallback ke select('*, students(*)')
-      if (error) {
-        let fallbackJoinQuery = this.client
-          .from('student_points')
-          .select('*, students(*)')
-          .order('created_at', { ascending: false });
-
-        if (studentId) {
-          fallbackJoinQuery = fallbackJoinQuery.eq('student_id', studentId);
-        }
-
-        const retryJoin = await fallbackJoinQuery;
-        if (!retryJoin.error) {
-          data = retryJoin.data;
-          error = null;
-        } else {
-          let plainQuery = this.client
-            .from('student_points')
-            .select('*')
-            .order('created_at', { ascending: false });
-
-          if (studentId) {
-            plainQuery = plainQuery.eq('student_id', studentId);
-          }
-
-          const retryPlain = await plainQuery;
-          data = retryPlain.data;
-          error = retryPlain.error;
-        }
-      }
+      const { data, error } = await query;
 
       const localCached = this.getLocalStudentPointsCache();
 
@@ -3558,8 +3592,10 @@ class SupabaseService {
     try {
       const nextRaw = JSON.stringify(list);
       const prevRaw = localStorage.getItem(LEAVE_REQUESTS_STORAGE_KEY);
-      localStorage.setItem(LEAVE_REQUESTS_STORAGE_KEY, nextRaw);
-      if (typeof window !== 'undefined' && (emitEvent || prevRaw !== nextRaw)) {
+      if (prevRaw !== nextRaw) {
+        localStorage.setItem(LEAVE_REQUESTS_STORAGE_KEY, nextRaw);
+      }
+      if (typeof window !== 'undefined' && emitEvent) {
         window.dispatchEvent(new CustomEvent('leave_requests_updated'));
         if ('BroadcastChannel' in window) {
           try {
@@ -3625,7 +3661,9 @@ class SupabaseService {
       tanggal: String(row.tanggal || new Date().toISOString().slice(0, 10)),
       alasan: String(row.alasan || '').trim(),
       status,
-      created_at: String(row.created_at || new Date().toISOString()),
+      created_at: String(
+        row.created_at || row.reviewed_at || row.tanggal || new Date().toISOString()
+      ),
       ...(row.reviewed_at ? { reviewed_at: String(row.reviewed_at) } : {}),
     };
   }
@@ -3706,10 +3744,10 @@ class SupabaseService {
 
     this.inFlightLeaveRequestsQuery = (async () => {
       try {
+        // Query tanpa .order('created_at') agar aman jika kolom created_at belum ada; pengurutan dilakukan di klien
         const res = await this.client
           .from('leave_requests')
           .select('*')
-          .order('created_at', { ascending: false })
           .limit(150);
 
         if (res.error) {
@@ -3717,6 +3755,7 @@ class SupabaseService {
             this.markLeaveRequestsTableMissing();
             return { data: null, missing: true };
           }
+          console.warn('Error fetching leave_requests from Supabase:', res.error.message);
           return { data: null, missing: false };
         }
 
@@ -3742,11 +3781,51 @@ class SupabaseService {
     return this.inFlightLeaveRequestsQuery;
   }
 
-  public async getLeaveRequests(studentIdOrStudent?: string | any): Promise<LeaveRequest[]> {
+  private filterLeaveRequestsForStudent(
+    list: LeaveRequest[],
+    studentIdOrStudent?: string | any
+  ): LeaveRequest[] {
+    if (!studentIdOrStudent) return list;
+
+    const identifiers: string[] = [];
+    if (typeof studentIdOrStudent === 'string') {
+      identifiers.push(studentIdOrStudent.toLowerCase().trim());
+    } else if (typeof studentIdOrStudent === 'object' && studentIdOrStudent !== null) {
+      if (studentIdOrStudent.id) identifiers.push(String(studentIdOrStudent.id).toLowerCase().trim());
+      if (studentIdOrStudent.uid_kartu) identifiers.push(String(studentIdOrStudent.uid_kartu).toLowerCase().trim());
+      if (studentIdOrStudent.rfid_uid) identifiers.push(String(studentIdOrStudent.rfid_uid).toLowerCase().trim());
+      if (studentIdOrStudent.nisn) identifiers.push(String(studentIdOrStudent.nisn).toLowerCase().trim());
+      if (studentIdOrStudent.nis) identifiers.push(String(studentIdOrStudent.nis).toLowerCase().trim());
+      if (studentIdOrStudent.nama) identifiers.push(String(studentIdOrStudent.nama).toLowerCase().trim());
+    }
+
+    return list.filter((item) => {
+      const itemStudentId = String(item.student_id || '').toLowerCase().trim();
+      const itemUid = String(item.uid_kartu || '').toLowerCase().trim();
+      const itemName = String(item.student_name || '').toLowerCase().trim();
+      return identifiers.some(
+        (id) => id && (id === itemStudentId || id === itemUid || id === itemName)
+      );
+    });
+  }
+
+  public async getLeaveRequests(
+    studentIdOrStudent?: string | any,
+    forceRefresh: boolean = false
+  ): Promise<LeaveRequest[]> {
     // Jika tabel leave_requests tidak tersedia di sesi ini, hentikan query & kembalikan [] tanpa fallback dummy
     if (this.leaveRequestsTableMissing) {
       this.setLocalLeaveRequests([], false);
       return [];
+    }
+
+    // Coalesce multi-komponen agar polling dari Header, BottomTabBar, dan Terminal tidak menggandakan request jaringan
+    if (
+      !forceRefresh &&
+      this.cachedCleanLeaveRequests !== null &&
+      Date.now() - this.lastLeaveRequestsFetchedAt < 4000
+    ) {
+      return this.filterLeaveRequestsForStudent(this.cachedCleanLeaveRequests, studentIdOrStudent);
     }
 
     const tableQueryResult = await this.queryLeaveRequestsTableOnce();
@@ -3761,30 +3840,11 @@ class SupabaseService {
       .filter((item) => !this.isDummySeedLeaveRequest(item))
       .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
+    this.cachedCleanLeaveRequests = cleanSupabaseList;
+    this.lastLeaveRequestsFetchedAt = Date.now();
     this.setLocalLeaveRequests(cleanSupabaseList, false);
 
-    if (!studentIdOrStudent) return cleanSupabaseList;
-
-    const identifiers: string[] = [];
-    if (typeof studentIdOrStudent === 'string') {
-      identifiers.push(studentIdOrStudent.toLowerCase().trim());
-    } else if (typeof studentIdOrStudent === 'object' && studentIdOrStudent !== null) {
-      if (studentIdOrStudent.id) identifiers.push(String(studentIdOrStudent.id).toLowerCase().trim());
-      if (studentIdOrStudent.uid_kartu) identifiers.push(String(studentIdOrStudent.uid_kartu).toLowerCase().trim());
-      if (studentIdOrStudent.rfid_uid) identifiers.push(String(studentIdOrStudent.rfid_uid).toLowerCase().trim());
-      if (studentIdOrStudent.nisn) identifiers.push(String(studentIdOrStudent.nisn).toLowerCase().trim());
-      if (studentIdOrStudent.nis) identifiers.push(String(studentIdOrStudent.nis).toLowerCase().trim());
-      if (studentIdOrStudent.nama) identifiers.push(String(studentIdOrStudent.nama).toLowerCase().trim());
-    }
-
-    return cleanSupabaseList.filter((item) => {
-      const itemStudentId = String(item.student_id || '').toLowerCase().trim();
-      const itemUid = String(item.uid_kartu || '').toLowerCase().trim();
-      const itemName = String(item.student_name || '').toLowerCase().trim();
-      return identifiers.some(
-        (id) => id && (id === itemStudentId || id === itemUid || id === itemName)
-      );
-    });
+    return this.filterLeaveRequestsForStudent(cleanSupabaseList, studentIdOrStudent);
   }
 
   public async submitLeaveRequest(payload: {
@@ -3808,6 +3868,9 @@ class SupabaseService {
       status: 'pending',
       created_at: new Date().toISOString(),
     };
+
+    this.lastLeaveRequestsFetchedAt = 0;
+    this.cachedCleanLeaveRequests = null;
 
     const current = this.getLocalLeaveRequests();
     const updatedList = this.mergeLeaveRequestLists([newReq], current);
@@ -3838,6 +3901,9 @@ class SupabaseService {
     status: LeaveRequestStatus
   ): Promise<LeaveRequest | null> {
     const reviewedAt = new Date().toISOString();
+    this.lastLeaveRequestsFetchedAt = 0;
+    this.cachedCleanLeaveRequests = null;
+
     const current = this.getLocalLeaveRequests();
     let updatedItem: LeaveRequest | null = null;
     const nextList = current.map((item) => {

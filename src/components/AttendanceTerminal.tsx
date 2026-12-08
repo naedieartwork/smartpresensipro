@@ -116,8 +116,9 @@ export const AttendanceTerminal: React.FC<AttendanceTerminalProps> = ({
     reason: '',
   });
 
-  const fetchLeaveRequests = useCallback(async () => {
-    const reqs = await AttendanceService.getLeaveRequestsSafe();
+  const fetchLeaveRequests = useCallback(async (forceRefresh = false) => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    const reqs = await AttendanceService.getLeaveRequestsSafe(undefined, forceRefresh);
     setLeaveRequests(reqs);
   }, []);
 
@@ -145,7 +146,7 @@ export const AttendanceTerminal: React.FC<AttendanceTerminalProps> = ({
   useEffect(() => {
     const stopPolling = AttendanceService.startLeaveRequestsPolling((reqs) => {
       setLeaveRequests(reqs);
-    }, 5000);
+    }, 15000);
 
     const supabase = supabaseService.getClient();
     const channel = supabase
@@ -154,63 +155,56 @@ export const AttendanceTerminal: React.FC<AttendanceTerminalProps> = ({
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'leave_requests' },
         (_payload) => {
-          fetchLeaveRequests();
+          void fetchLeaveRequests(true);
         }
       )
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'leave_requests' },
         (_payload) => {
-          fetchLeaveRequests();
+          void fetchLeaveRequests(true);
         }
       )
       .on(
         'postgres_changes',
         { event: 'DELETE', schema: 'public', table: 'leave_requests' },
         (_payload) => {
-          fetchLeaveRequests();
+          void fetchLeaveRequests(true);
         }
       )
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'app_settings' },
         (_payload) => {
-          fetchLeaveRequests();
+          void fetchLeaveRequests(true);
         }
       )
       .subscribe();
 
-    window.addEventListener('leave_requests_updated', fetchLeaveRequests);
-    window.addEventListener('storage', fetchLeaveRequests);
+    const handleLocalUpdate = () => {
+      void fetchLeaveRequests(false);
+    };
+
+    window.addEventListener('leave_requests_updated', handleLocalUpdate);
+    window.addEventListener('storage', handleLocalUpdate);
 
     let bc: BroadcastChannel | null = null;
     if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
       try {
         bc = new BroadcastChannel('smart_presensi_leave_requests_channel');
         bc.onmessage = () => {
-          fetchLeaveRequests();
+          void fetchLeaveRequests(true);
         };
       } catch {
         bc = null;
       }
     }
 
-    const handleVisibilityChange = () => {
-      if (
-        document.visibilityState === 'visible' &&
-        !AttendanceService.isLeaveRequestsPollingDisabled()
-      ) {
-        fetchLeaveRequests();
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
     return () => {
       stopPolling();
       supabase.removeChannel(channel);
-      window.removeEventListener('leave_requests_updated', fetchLeaveRequests);
-      window.removeEventListener('storage', fetchLeaveRequests);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('leave_requests_updated', handleLocalUpdate);
+      window.removeEventListener('storage', handleLocalUpdate);
       if (bc) {
         bc.close();
       }
@@ -229,6 +223,9 @@ export const AttendanceTerminal: React.FC<AttendanceTerminalProps> = ({
     });
 
     const timer = setInterval(async () => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        return;
+      }
       const hCheck = await AttendanceService.checkHolidayStatus();
       setHolidayInfo({
         isHoliday: hCheck.isHoliday,
@@ -237,7 +234,7 @@ export const AttendanceTerminal: React.FC<AttendanceTerminalProps> = ({
       });
       const currentAuto = await AttendanceService.determineStudentAutoStatus();
       setAutoStatusPreview(currentAuto);
-    }, 10000);
+    }, 15000);
     return () => {
       unsubSupabase();
       unsubSettings();
